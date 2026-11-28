@@ -34,6 +34,23 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_routes.py check
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_routes.py solve --signals 8 --types 32 --prior 2081 --locked
 ```
 
+## Faster full-game audit
+
+Use common denominators for the displayed route-and-label flows and for the second player's probabilities. Include products of route-lock and label-lock denominators in the flow scale. This makes the nested lock mixtures exact integer divisions, even on a route with zero displayed reach. Compute each type's best response over both routes, accumulate the shown payoff and second-player slopes, then reduce the final gain fractions. The reference and integer versions agree for feasible rational profiles. Runtime depends in part on the bit length of the common denominators. [estimate+math]
+
+Four runs each checked 32 equilibrium and 32 deliberately mixed profiles at three sizes with locks. Both auditors agreed exactly on all 768 profiles, including 384 nonzero gains. The entries are medians of four batch averages. Raw data are in [two-stage-audit.csv](two-stage-audit.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Signals per route | Types per setup | Profiles | Fraction audit, µs | Integer audit, µs |
+|---:|---:|---|---:|---:|
+| 2 | 16 | Equilibrium | 1,454 | 363 |
+| 8 | 16 | Equilibrium | 4,042 | 497 |
+| 8 | 32 | Equilibrium | 7,965 | 952 |
+| 8 | 32 | Mixed | 7,154 | 959 |
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 -B proto/signal_routes.py audit-bench --queries 32
+```
+
 ## Pick up here
 
-Check whether sharing integer denominators speeds up the full-game audit. Preserve the fractional traversal as a control, especially for an off-path deviation or a lock that couples the two stages.
+Test on-demand reuse by moving probability mass between equally good full route-and-label options. Verify the new route flows with the whole-game audit at every reported query.

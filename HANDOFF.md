@@ -3,6 +3,7 @@
 ## Current result
 
 - [Signal Routes](research/two-stage-routes.md) adds an early public choice made using private information. The joint LP and full-game audit passed 169 exact equilibria. Its counterexample has zero gain when the routes are forced and a two-point first-player deviation when they are free.
+- Its integer full-game audit matched the fractional reference on 768 cases, including 384 with nonzero gains. At eight signals per route and 32 types per setup, the median audit fell from 7.96 ms to 0.95 ms for equilibrium profiles. [Proof and measurements](research/two-stage-routes.md#faster-full-game-audit)
 
 Signal Switch is an offline game played for fictional points. Both players have private information and choose between two labels simultaneously. The first player knows a setup and a type. The second player knows a signal. A root lock fixes the setup probability, and downstream decisions can also have fixed mixtures.
 
@@ -13,6 +14,6 @@ Signal Switch is an offline game played for fictional points. Both players have 
 
 ## Pick up here
 
-- Speed up the Signal Routes audit with common integer denominators, preserving the fractional traversal as the reference.
+- Test a prior interval cache that can change the first player's public route probabilities. Audit complete strategies at both endpoints and in the interior.
 - Accuracy is mean exact best-response gain with the declared locks. Current measurements cover single-stage, single-mode games on one cloud CPU. Locks define a new mode and require a new cache. Worst-case reconstruction and target hardware timings remain open.
 - Push each validated milestone to `main` in `yoniker/SolverPT`.

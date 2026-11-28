@@ -6,6 +6,7 @@ from fractions import Fraction
 from itertools import product
 from math import lcm
 from random import Random
+from time import perf_counter_ns
 
 import numpy as np
 from scipy.optimize import linprog
@@ -18,6 +19,7 @@ from signal_switch_oracle import (
     Audit,
     CertificateError,
     Form,
+    common_denominator,
     make_mode as make_single_stage,
     prior_weights,
     reconstruct,
@@ -160,6 +162,65 @@ def audit(mode: Mode, prior: int, profile: Profile) -> Audit:
         (best_first - payoff) / denominator,
         Fraction(second_gain) / denominator,
         tuple(value / mode.per_setup for value in maxima),
+    )
+
+
+def mixed_integer(a: int, b: int, lock: Fraction | None) -> int:
+    if lock is None:
+        return max(a, b)
+    numerator = (lock.denominator - lock.numerator) * a + lock.numerator * b
+    value, remainder = divmod(numerator, lock.denominator)
+    if remainder:
+        raise CertificateError("audit payoff scale does not cover a lock")
+    return value
+
+
+def audit_integers(mode: Mode, prior: int, profile: Profile) -> Audit:
+    """Compute exact full-game gains with integer sums and local lock mixtures."""
+    validate_profile(mode, profile)
+    weights = prior_weights(prior)
+    rows = mode.rows
+    signals = mode.signals
+    second_scale, second = common_denominator(profile.second)
+    lock_products = [
+        (row.route_lock.denominator if row.route_lock is not None else 1)
+        * (lock.denominator if lock is not None else 1)
+        for row in rows for lock in row.label_locks
+    ]
+    first_scale = lcm(*lock_products, *(p.denominator for flow in profile.first for p in flow))
+    value = 0
+    maxima = [0, 0]
+    gradient = [0] * (2 * signals)
+    for row_index, (row, flow) in enumerate(zip(rows, profile.first, strict=True)):
+        group = row_index // mode.per_setup
+        weight = weights[group]
+        branches = []
+        for route, (a, b) in enumerate(row.branches):
+            start = signals * route
+            m0, m1 = (
+                weight * p.numerator * (first_scale // p.denominator) for p in flow[2 * route : 2 * route + 2]
+            )
+            va, vb = a.offset * second_scale, b.offset * second_scale
+            for signal, (x, y) in enumerate(zip(a.slopes, b.slopes, strict=True)):
+                q = second[start + signal]
+                va += x * q
+                vb += y * q
+                gradient[start + signal] += m0 * x + m1 * y
+            value += m0 * va + m1 * vb
+            branches.append(mixed_integer(first_scale * va, first_scale * vb, row.label_locks[route]))
+        maxima[group] += mixed_integer(*branches, row.route_lock)
+
+    best_first = sum(weight * maximum for weight, maximum in zip(weights, maxima, strict=True))
+    gain_second = sum(
+        slope * (q if slope >= 0 else q - second_scale)
+        for q, slope, lock in zip(second, gradient, mode.second_locks, strict=True)
+        if lock is None
+    )
+    scale = first_scale * second_scale * mode.per_setup
+    return Audit(
+        Fraction(best_first - value, scale * PRIOR_TICKS),
+        Fraction(gain_second, scale * PRIOR_TICKS),
+        tuple(Fraction(maximum, scale) for maximum in maxima),
     )
 
 
@@ -372,6 +433,8 @@ def check() -> tuple[int, int]:
     conditional = audit(restricted, prior, shown)
     if causal.first_gain != 2 or causal.second_gain != 0 or conditional.exploitability != 0:
         raise AssertionError("signaling counterexample failed")
+    if audit_integers(mode, prior, shown) != causal or audit_integers(restricted, prior, shown) != conditional:
+        raise AssertionError("integer check missed a full-game deviation")
     example = Oracle(mode)
     if example.solve(prior).value != 1:
         raise AssertionError("wrong equilibrium value in the signaling example")
@@ -381,23 +444,67 @@ def check() -> tuple[int, int]:
             for locked in (False, True):
                 oracle = Oracle(make_mode(signals, 8, seed, locked))
                 for p in (0, 1, 515, 2048, 3170, 4095, 4096):
-                    oracle.solve(p)
+                    solved = oracle.solve(p)
+                    if audit_integers(oracle.mode, p, solved.profile) != solved.verified:
+                        raise AssertionError("integer and fractional checks disagree")
                     count += 1
                 attempts += oracle.attempts
     return count, attempts
 
 
+def random_profile(mode: Mode, rng: Random) -> Profile:
+    def pick(lock, denominator):
+        return lock if lock is not None else Fraction(rng.randrange(denominator + 1), denominator)
+
+    first = []
+    for row in mode.rows:
+        r = pick(row.route_lock, 17)
+        a = pick(row.label_locks[0], 19)
+        b = pick(row.label_locks[1], 23)
+        first.append(((ONE - r) * (ONE - a), (ONE - r) * a, r * (ONE - b), r * b))
+    second = tuple(pick(lock, 29) for lock in mode.second_locks)
+    return Profile(tuple(first), second)
+
+
+def audit_benchmark(queries: int):
+    print("signals_per_route,types_per_setup,kind,queries,fraction_us,integer_us,nonzero_profiles", flush=True)
+    for signals, types in ((2, 16), (8, 16), (8, 32)):
+        mode = make_mode(signals, types, 71 + signals, True)
+        rng = Random(19)
+        priors = [rng.randrange(PRIOR_TICKS + 1) for _ in range(queries)]
+        oracle = Oracle(mode, auditor=audit_integers)
+        solved = [oracle.solve(p).profile for p in priors]
+        mixed = [random_profile(mode, rng) for _ in priors]
+        for kind, profiles in (("equilibrium", solved), ("mixed", mixed)):
+            samples = list(zip(priors, profiles, strict=True))
+            start = perf_counter_ns()
+            slow = [audit(mode, p, profile) for p, profile in samples]
+            fractional = perf_counter_ns()
+            fast = [audit_integers(mode, p, profile) for p, profile in samples]
+            integer = perf_counter_ns()
+            if slow != fast:
+                raise AssertionError("different full-game audit results")
+            print(
+                f"{signals},{types},{kind},{queries},"
+                f"{(fractional - start) / (1000 * queries):.6f},"
+                f"{(integer - fractional) / (1000 * queries):.6f},"
+                f"{sum(1 for sample in fast if sample.exploitability)}",
+                flush=True,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("solve", "check", "counterexample"))
+    parser.add_argument("command", choices=("solve", "check", "counterexample", "audit-bench"))
     parser.add_argument("--signals", type=int, default=4)
     parser.add_argument("--types", type=int, default=8, help="types per setup")
     parser.add_argument("--seed", type=int, default=183)
     parser.add_argument("--prior", type=int, default=2048)
     parser.add_argument("--locked", action="store_true")
+    parser.add_argument("--queries", type=int, default=32)
     args = parser.parse_args()
-    if min(args.signals, args.types) < 1:
-        parser.error("signals and types must be positive")
+    if min(args.signals, args.types, args.queries) < 1:
+        parser.error("signals, types, and queries must be positive")
     if args.command == "counterexample":
         game, shown = signaling_example()
         result = audit(game, PRIOR_TICKS // 2, shown)
@@ -407,6 +514,8 @@ def main():
         count, attempts = check()
         print(f"Audited {count} two-stage equilibria in {attempts} optimizer attempts.")
         print("Fixed-route conditional audit was zero on the two-point full-game deviation.")
+    elif args.command == "audit-bench":
+        audit_benchmark(args.queries)
     else:
         mode = make_mode(args.signals, args.types, args.seed, args.locked)
         solved = Oracle(mode).solve(args.prior)
