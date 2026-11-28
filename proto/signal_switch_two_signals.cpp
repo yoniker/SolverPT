@@ -1,21 +1,37 @@
-#include "signal_switch_two_signals.hpp"
+#include "signal_switch_two_signals_schedule.hpp"
 
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <tuple>
 
 namespace {
 using namespace signal_switch::two_signals;
 using signal_switch::free_policy;
 using signal_switch::require;
 using signal_switch::WideInteger;
+using signal_switch::Clock;
+using signal_switch::milliseconds;
 
 void check_zero(const Mode& mode, const Vertex& best, int prior) {
     const auto gains = full_check(mode, recover(mode, best.point, prior), prior);
     require(gains.first == 0 && gains.second == 0, "exact best-response check failed");
 }
 
-std::size_t reference_check() {
+void compare_vertices(std::vector<Vertex> a, std::vector<Vertex> b) {
+    const auto key = [](const Vertex& v) {
+        return std::tie(v.point.x, v.point.y, v.point.denominator, v.setup_values);
+    };
+    const auto less = [&](const Vertex& left, const Vertex& right) { return key(left) < key(right); };
+    std::sort(a.begin(), a.end(), less);
+    std::sort(b.begin(), b.end(), less);
+    require(a.size() == b.size(), "arrangement vertex counts differ");
+    require(std::equal(a.begin(), a.end(), b.begin(),
+                      [&](const Vertex& left, const Vertex& right) { return key(left) == key(right); }),
+            "sweep and reference disagree on a vertex");
+}
+
+void self_check() {
     const Type x{{{{0, 10, 0}, {10, -10, 0}}}};
     const Type y{{{{0, 0, 10}, {10, 0, -10}}}};
     const Mode fixture{{x, y, x, y}};
@@ -35,6 +51,7 @@ std::size_t reference_check() {
     std::mt19937 rng(2619);
     const auto lock = [&rng]() { return static_cast<int>(rng() % (lock_ticks + 1)); };
     std::size_t checked = 1;
+    std::size_t checked_ticks = 0;
     for (int trial = 0; trial < 72; ++trial) {
         Mode mode = make_mode(2 + trial % 12, rng);
         if (trial % 6 == 0) mode = fixture;
@@ -47,12 +64,22 @@ std::size_t reference_check() {
         }
         validate(mode);
         const auto scores = reference_vertices(mode);
+        auto swept = swept_vertices(mode);
+        compare_vertices(scores, swept);
+        const PriorSchedule schedule(std::move(swept));
+        for (int prior = 0; prior <= prior_ticks; ++prior) {
+            require(compare(schedule.strategy(prior), reference_optimum(scores, prior), prior) == 0,
+                    "compiled schedule differs from exact reference");
+            ++checked_ticks;
+        }
         for (const int prior : {0, 1, 441, 917, 2048, 2411, 4095, 4096}) {
             check_zero(mode, reference_optimum(scores, prior), prior);
-            ++checked;
+            check_zero(mode, schedule.strategy(prior), prior);
+            checked += 2;
         }
     }
-    return checked;
+    std::cout << "Matched reference values at " << checked_ticks << " prior ticks.\n"
+              << "Verified " << checked << " exact equilibria and two known nonzero gains.\n";
 }
 
 int parse(const char* input, int low, int high) {
@@ -70,16 +97,90 @@ void solve_example(int argc, char** argv) {
     Mode mode = make_mode(types, rng);
     if (argc > 4) mode.second_locks[0] = parse(argv[4], free_policy, lock_ticks);
     if (argc > 5) mode.second_locks[1] = parse(argv[5], free_policy, lock_ticks);
-    const auto scores = reference_vertices(mode);
-    const auto& optimum = reference_optimum(scores, prior);
+    const PriorSchedule schedule(swept_vertices(mode));
+    const auto& optimum = schedule.strategy(prior);
     check_zero(mode, optimum, prior);
     const auto q = optimum.point;
     const long double value = static_cast<long double>(at_prior(optimum, prior))
         / (static_cast<WideInteger>(q.denominator) * lock_ticks * prior_ticks * types);
-    std::cout << "Second-player label probabilities " << q.x << '/' << q.denominator
+    std::cout << "Prepared " << schedule.size() << " strategy intervals\n"
+              << "Second-player label probabilities " << q.x << '/' << q.denominator
               << " and " << q.y << '/' << q.denominator << '\n'
               << "Value to the first player " << value << " fictional points\n"
               << "Exact mean exploitability 0 points\n";
+}
+
+double microseconds(Clock::duration duration) { return 1000 * milliseconds(duration); }
+
+void benchmark(int trials, int queries, bool schedule_first) {
+    std::cout << "scenario,types_per_setup,trial,candidates,intervals,reference_build_us,sweep_us,"
+                 "envelope_us,reference_lookup_us,schedule_lookup_us,recover_and_audit_us\n";
+    for (const std::string scenario : {"free", "one-lock"}) {
+        for (const int types : {8, 16, 32, 64, 128}) {
+            std::mt19937 rng(71 + types);
+            for (int trial = 0; trial < trials; ++trial) {
+                Mode mode = make_mode(types, rng);
+                if (scenario == "one-lock") {
+                    mode.second_locks[trial % 2] = 1 + rng() % (lock_ticks - 1);
+                    for (std::size_t row = 0; row < mode.types.size(); ++row) {
+                        if ((row + trial) % 7 == 0) mode.types[row].lock = rng() % (lock_ticks + 1);
+                    }
+                }
+
+                std::vector<Vertex> reference;
+                std::optional<PriorSchedule> schedule;
+                double reference_time = 0;
+                double sweep_time = 0;
+                double envelope_time = 0;
+                std::size_t candidates = 0;
+                const auto prepare_reference = [&]() {
+                    const auto start = Clock::now();
+                    reference = reference_vertices(mode);
+                    reference_time = microseconds(Clock::now() - start);
+                };
+                const auto prepare_schedule = [&]() {
+                    const auto start = Clock::now();
+                    auto vertices = swept_vertices(mode);
+                    const auto swept = Clock::now();
+                    candidates = vertices.size();
+                    schedule.emplace(std::move(vertices));
+                    sweep_time = microseconds(swept - start);
+                    envelope_time = microseconds(Clock::now() - swept);
+                };
+                if (schedule_first) {
+                    prepare_schedule();
+                    prepare_reference();
+                } else {
+                    prepare_reference();
+                    prepare_schedule();
+                }
+                require(candidates == reference.size(), "benchmark vertex counts disagree");
+
+                std::vector<int> priors(queries);
+                for (int& prior : priors) prior = rng() % (prior_ticks + 1);
+                priors.front() = 0;
+                priors.back() = prior_ticks;
+                std::vector<const Vertex*> scanned(queries);
+                std::vector<const Vertex*> selected(queries);
+                const auto begin = Clock::now();
+                for (int i = 0; i < queries; ++i) scanned[i] = &reference_optimum(reference, priors[i]);
+                const auto scan_done = Clock::now();
+                for (int i = 0; i < queries; ++i) selected[i] = &schedule->strategy(priors[i]);
+                const auto lookup_done = Clock::now();
+                for (int i = 0; i < queries; ++i) check_zero(mode, *selected[i], priors[i]);
+                const auto audit_done = Clock::now();
+                for (int i = 0; i < queries; ++i) {
+                    require(compare(*selected[i], *scanned[i], priors[i]) == 0,
+                            "benchmark values disagree");
+                }
+                std::cout << scenario << ',' << types << ',' << trial << ',' << candidates << ','
+                          << schedule->size() << ',' << reference_time << ',' << sweep_time << ','
+                          << envelope_time << ',' << microseconds(scan_done - begin) / queries << ','
+                          << microseconds(lookup_done - scan_done) / queries << ','
+                          << microseconds(audit_done - lookup_done) / queries << '\n';
+            }
+        }
+    }
 }
 }  // namespace
 
@@ -88,12 +189,18 @@ int main(int argc, char** argv) {
         const std::string command = argc > 1 ? argv[1] : "solve";
         std::cout << std::fixed << std::setprecision(6);
         if (command == "check") {
-            std::cout << "Verified " << reference_check()
-                      << " exact equilibria and two known nonzero gains.\n";
+            self_check();
         } else if (command == "solve") {
             solve_example(argc, argv);
+        } else if (command == "bench") {
+            const int trials = argc > 2 ? parse(argv[2], 1, 100) : 12;
+            const int queries = argc > 3 ? parse(argv[3], 2, 4097) : 128;
+            const bool schedule_first = argc > 4 && std::string(argv[4]) == "schedule-first";
+            require(argc <= 5 && (argc < 5 || schedule_first), "unknown benchmark argument");
+            benchmark(trials, queries, schedule_first);
         } else {
-            std::cerr << "Use check or solve [types] [prior] [lock-x] [lock-y].\n";
+            std::cerr << "Use check, solve [types] [prior] [lock-x] [lock-y], "
+                         "or bench [trials] [queries] [schedule-first].\n";
             return EXIT_FAILURE;
         }
     } catch (const std::exception& error) {

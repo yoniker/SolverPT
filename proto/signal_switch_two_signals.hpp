@@ -154,11 +154,27 @@ inline Vertex score_vertex(const Mode& mode, Point point) {
     return vertex;
 }
 
+inline std::optional<Point> fixed_policy(const Mode& mode) {
+    if (mode.second_locks[0] == free_policy || mode.second_locks[1] == free_policy) return std::nullopt;
+    return Point{mode.second_locks[0], mode.second_locks[1], lock_ticks};
+}
+
+inline std::optional<std::size_t> fixed_boundary(const Mode& mode) {
+    if (mode.second_locks[0] != free_policy) return 0;
+    if (mode.second_locks[1] != free_policy) return 2;
+    return std::nullopt;
+}
+
 inline std::vector<Vertex> reference_vertices(const Mode& mode) {
+    if (const auto q = fixed_policy(mode)) return {score_vertex(mode, *q)};
     const auto lines = lines_for(mode);
+    const auto boundary = fixed_boundary(mode);
     std::vector<Vertex> vertices;
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        for (std::size_t j = i + 1; j < lines.size(); ++j) {
+    vertices.reserve(boundary ? lines.size() : lines.size() * (lines.size() - 1) / 2);
+    const std::size_t end = boundary ? *boundary + 1 : lines.size();
+    for (std::size_t i = boundary.value_or(0); i < end; ++i) {
+        for (std::size_t j = boundary ? 0 : i + 1; j < lines.size(); ++j) {
+            if (i == j) continue;
             const auto q = intersection(mode, lines[i].equality, lines[j].equality);
             if (q) vertices.push_back(score_vertex(mode, *q));
         }

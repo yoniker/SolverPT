@@ -1,11 +1,15 @@
 # Handoff
 
-- Current step is to test compiled schedules with private information on both sides. The exact reference solver is in `proto/signal_switch_two_signals.hpp` and its CLI is in `proto/signal_switch_two_signals.cpp`. [Proof and reproduction](research/two-private-signals.md)
-- The reference enumerates arrangement vertices, reconstructs both players' policies, and checks exact gains with locks. It passed 577 equilibrium cases and two hand-computed nonzero cases. Next compare a line sweep and a compiled prior schedule against this reference. [measured@AMD EPYC 9V74]
+## Current result
 
-- The previous milestone was a compiled exact solver and exploitability check for the one-probability version of Signal Switch. See `research/policy-schedules.md` for the proof and measured trade-offs. The original literature map and repair index remain in `research/stage0.md`.
-- Each public mode compiles a schedule of optimal strategies across all root probability ticks. A local first-player lock rebuilds its mode. The second player can be locked directly.
-- The exact exploitability check uses cumulative payoff sums and returns both players' gains as fractions. A terminal scan found zero gains for all 16,896 edited profiles across both solvers and agreed exactly with the fast check for the 8,448 scheduled profiles. Known nonzero cases and 1,200 randomized candidate strategies also matched.
-- Across four edit workloads and 4,096 modes, the summary check took 0.124–0.156 ms at p50. A terminal scan took 1.947–1.998 ms. Scheduled edit, policy reads, and check took 0.242–0.303 ms. Median setup was 41.2 ms. Peak process RSS was 42,840 KiB. [measured@AMD EPYC 9V74, 1 vCPU]
-- Assumptions. This fictional-points game uses a fixed hidden root mixture and optional downstream locks. Deviations honor those locks. The fast check accepts cutoff-and-tie policies and considers all feasible best responses. The output is a compact policy per mode. Target-device timings remain open.
-- The publish target is `main` in `yoniker/SolverPT`.
+Signal Switch is an offline game played for fictional points. In the current version both players have private information. The first player knows a setup and a type. The second player knows a bit. The setup probability is fixed by a root lock, and downstream strategies can also be locked.
+
+- Read [two-private-signals.md](research/two-private-signals.md) for the exact reference, faster line sweep, strategy reconstruction, audit proof, and build commands. The CLI is `proto/signal_switch_two_signals.cpp`. Run `check` before benchmarking changes.
+- On 128 types per setup with two free opponent probabilities, 24,061 candidate vertices became a median 118.5 strategy intervals. Setup fell from 15.4 ms for exhaustive enumeration to 4.69 ms for the sweep and envelope. Recovering both strategies and running the exact audit took 6.53 µs per query. All 92,160 benchmark queries had zero exact exploitability. [measured@AMD EPYC 9V74, 1 vCPU]
+- The earlier one-probability solver uses a faster payoff-summary check. Its proof, measurements, and raw CSV remain linked from [policy-schedules.md](research/policy-schedules.md). The original literature survey is in [stage0.md](research/stage0.md).
+
+## Pick up here
+
+- Use the same seeded benchmark to test pruning within each swept line before constructing the global envelope. Match the reference values and both best responses before comparing time and candidate counts.
+- Accuracy means the mean of both exact best-response gains with all declared locks enforced. All measurements here are for synthetic offline games on one cloud CPU. Target hardware timings remain open.
+- Push each validated milestone to `main` in `yoniker/SolverPT`.
