@@ -146,13 +146,30 @@ impl Default for Settings {
 pub enum Algorithm {
     Dcfr,
     CfrPlus,
+    HsDcfr15,
+    HsDcfr30,
 }
 
 impl Algorithm {
-    pub fn params(self, config: &SolveConfig) -> DcfrParams {
+    pub fn params(self, config: &SolveConfig, iteration: u64, horizon: u64) -> DcfrParams {
         match self {
             Self::Dcfr => DcfrParams::from_config(config),
             Self::CfrPlus => DcfrParams::cfr_plus(),
+            Self::HsDcfr15 | Self::HsDcfr30 => {
+                // Zhang, McAleer, and Sandholm (AAAI 2026), equation 4.
+                let fraction = iteration as f64 / horizon as f64;
+                let gamma = if matches!(self, Self::HsDcfr15) {
+                    15.0
+                } else {
+                    30.0
+                };
+                DcfrParams {
+                    alpha: 1.0 + 3.0 * fraction,
+                    beta: -1.0 - 2.0 * fraction,
+                    gamma: gamma - 5.0 * fraction,
+                    ..DcfrParams::default()
+                }
+            }
         }
     }
 }

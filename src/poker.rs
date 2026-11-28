@@ -70,7 +70,9 @@ pub struct Report {
     reused_profile: bool,
     build_ms: f64,
     elapsed_ms: f64,
+    audit_ms: f64,
     first_target_0_5_ms: Option<f64>,
+    first_target_0_3_ms: Option<f64>,
     first_target_0_1_ms: Option<f64>,
     decision_nodes: usize,
     public_nodes: usize,
@@ -81,19 +83,28 @@ pub struct Report {
 
 #[derive(Default)]
 struct Milestones {
+    audit_elapsed: Duration,
     half_percent_ms: Option<f64>,
+    three_tenths_percent_ms: Option<f64>,
     tenth_percent_ms: Option<f64>,
 }
 
 impl Milestones {
-    fn record(&mut self, audit: &Audit, started: Instant) {
+    fn measure(&mut self, solver: &Solver<NlheGame>, started: Instant) -> Result<Audit, String> {
+        let audit_start = Instant::now();
+        let audit = audit(solver)?;
+        self.audit_elapsed += audit_start.elapsed();
         let elapsed = milliseconds(started.elapsed());
         if audit.exploitability_pct_pot <= 0.5 {
             self.half_percent_ms.get_or_insert(elapsed);
         }
+        if audit.exploitability_pct_pot <= 0.3 {
+            self.three_tenths_percent_ms.get_or_insert(elapsed);
+        }
         if audit.exploitability_pct_pot <= 0.1 {
             self.tenth_percent_ms.get_or_insert(elapsed);
         }
+        Ok(audit)
     }
 }
 
@@ -164,8 +175,7 @@ fn train(
 ) -> Result<Completion, String> {
     let mut time = Milestones::default();
     if try_reuse {
-        let initial = audit(solver)?;
-        time.record(&initial, started);
+        let initial = time.measure(solver, started)?;
         if initial.exploitability_pct_pot <= settings.target_pct_pot {
             return Ok(Completion {
                 audit: initial,
@@ -185,17 +195,20 @@ fn train(
         solver.reset_training();
     }
 
-    let params = settings.algorithm.params(solver.game().config());
     let mut next_audit = 1;
     loop {
         while solver.iterations() < next_audit.min(settings.max_iterations)
             && !elapsed_limit(settings, started)
         {
+            let params = settings.algorithm.params(
+                solver.game().config(),
+                solver.iterations() + 1,
+                settings.max_iterations,
+            );
             solver.run(1, &params, 0, |_, _, _| {});
         }
 
-        let measured = audit(solver)?;
-        time.record(&measured, started);
+        let measured = time.measure(solver, started)?;
         let stop = if measured.exploitability_pct_pot <= settings.target_pct_pot {
             Some(Stop::Target)
         } else if solver.iterations() == settings.max_iterations {
@@ -238,7 +251,9 @@ fn report(
         reused_profile: done.reused,
         build_ms: milliseconds(build),
         elapsed_ms: milliseconds(started.elapsed()),
+        audit_ms: milliseconds(done.time.audit_elapsed),
         first_target_0_5_ms: done.time.half_percent_ms,
+        first_target_0_3_ms: done.time.three_tenths_percent_ms,
         first_target_0_1_ms: done.time.tenth_percent_ms,
         decision_nodes: counts.decision,
         public_nodes: counts.total,
@@ -266,9 +281,13 @@ impl Session {
             let locks = compile_locks(&game, &spot.locks)?;
             game.replace_locks(&locks)?;
             let mut pilot = allocated_solver(game, &spot.solve)?;
-            let params = spot.solve.algorithm.params(&config);
             while pilot.iterations() < auto.pilot_iterations && !elapsed_limit(&spot.solve, started)
             {
+                let params = spot.solve.algorithm.params(
+                    &config,
+                    pilot.iterations() + 1,
+                    auto.pilot_iterations,
+                );
                 pilot.run(1, &params, 0, |_, _, _| {});
             }
             let (tree, selection) = sizing::select(pilot, auto, &locks)?;

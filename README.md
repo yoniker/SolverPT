@@ -40,7 +40,7 @@ Copy an example and supply a three-, four-, or five-card `board`, `oop_range`, `
 | `betting.sizings` | Optional replacement table by seat, street, and context, such as `betting.sizings.oop.river.bet` with `percents = [33, 75]` and `allin = true`. Omitted contexts in a replacement table offer only passive actions. |
 | `rake.percent`, `rake.cap` | Optional rake on the matched pot and its cap in chips. The default is a rake-free game. |
 | `solve.target_pct_pot`, `solve.max_iterations` | The target exploitability and iteration ceiling, defaulting to 0.1 and 500. |
-| `solve.algorithm` | `"dcfr"` for Discounted CFR (the default) or `"cfr_plus"` for CFR+ with linear averaging. |
+| `solve.algorithm` | `"dcfr"` for Discounted CFR (the default), `"cfr_plus"` for CFR+ with linear averaging, or `"hs_dcfr15"` and `"hs_dcfr30"` for experimental hyperparameter schedules. |
 | `solve.audit_every`, `solve.time_limit_ms` | Maximum number of iterations between audits and an optional time budget checked between iterations. Tree construction, an iteration, and its audit can overrun the budget. |
 | `solve.memory`, `solve.memory_budget_mib` | `"f32"` or compressed `"i16"` regret and strategy storage and an estimated allocation budget. |
 
@@ -80,4 +80,10 @@ cargo test --locked
 
 The solver uses a vendored MIT-licensed poker engine for range vectors, hand evaluation, discounted regret minimization, and best-response walks. SolverPT adds the spot and session workflow, sizing selection, and full-tree checks after lock edits. [Engine provenance](vendor/postflop-engine/README.md)
 
-The river, turn, and flop examples reached 0.1% pot on the cloud CPU. The flop took 75.59 seconds, above the five-second goal. Measurements on the target Mac and Pixel are open. [Benchmarks and review of the supplied material](research/holdem-evidence.md)
+The river, turn, and flop examples reached 0.1% pot on the cloud CPU. JESolver Free 1085 solved the matched flop in 11.66–12.16 seconds with AVX2. SolverPT took 75.59 seconds with DCFR and 56.85 seconds with the experimental HS-DCFR(30) schedule. Measurements on the target Mac and Pixel are open. [Matched benchmarks](research/benchmarks.md)
+
+## Research
+
+- [Algorithms and solver implementations](research/landscape.md)
+- [Work budget and research directions](research/feasibility.md)
+- [Review of the supplied papers and binaries](research/holdem-evidence.md)

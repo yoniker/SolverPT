@@ -1,0 +1,70 @@
+trial,case,engine,mode,phase,elapsed_s,elapsed_clock,first_0_5_s,first_0_3_s,first_0_1_s,milestone_clock,final_pct_pot,iterations,audit_s,peak_memory,peak_memory_unit,logical_decisions,stop
+3bet-flop-1-original-dcfr,3bet-flop-1,SolverPT,dcfr,cold,75.58926983,in_process_wall,34.55002637,,75.58812237,in_process_wall,0.09971054063902961,304,,207684,KiB_RSS,132896,target
+3bet-flop-1-je-avx2-5-repeat1,3bet-flop-1,JESolver 1085,AVX2 fast,cold,11.655493485,cold_wall,4.874,6.179,11.443,solver_checkpoint,0.09383333333333334,272,,65,MB_reported,132896,target
+3bet-flop-1-aligned-reference,3bet-flop-1,Inariba 9d1509f,f32,cold,24.20903635,in_process_wall,9.70134091,12.39211096,24.20900606,in_process_wall,0.0982556872897678,352,2.40969226,108600,KiB_RSS,,target
+3bet-flop-1-dcfr-full,3bet-flop-1,SolverPT,dcfr,cold,76.938083,in_process_wall,35.1922646,45.24823247,76.93591847,in_process_wall,0.09971054063902961,304,7.07303946,207688,KiB_RSS,132896,target
+3bet-flop-1-dcfr,3bet-flop-1,SolverPT,dcfr,cold,20.36733678,in_process_wall,,,,in_process_wall,1.181713988383611,76,2.32494211,207652,KiB_RSS,132896,time_limit
+3bet-flop-1-hs_dcfr15,3bet-flop-1,SolverPT,hs_dcfr15,cold,79.5849983,in_process_wall,40.02987637,47.83897652,79.58388085,in_process_wall,0.09553300009833442,320,7.38290655,207680,KiB_RSS,132896,target
+3bet-flop-1-hs_dcfr30,3bet-flop-1,SolverPT,hs_dcfr30,cold,56.84735174,in_process_wall,40.92358935,46.91039238,56.84630138,in_process_wall,0.09984349211057027,224,5.44630778,207584,KiB_RSS,132896,target
+3bet-flop-1-je-avx2-0,3bet-flop-1,JESolver 1085,AVX2 uncompressed,cold,12.80668622,cold_wall,5.374,6.23,12.589,solver_checkpoint,0.09111111111111111,256,,86,MB_reported,132896,target
+3bet-flop-1-je-avx2-5,3bet-flop-1,JESolver 1085,AVX2 fast,cold,12.15605428,cold_wall,5.167,6.538,11.924,solver_checkpoint,0.09727777777777777,272,,64,MB_reported,132896,target
+3bet-flop-1-je-avx512-0,3bet-flop-1,JESolver 1085,AVX512 uncompressed,cold,10.64721264,cold_wall,4.423,5.084,10.462,solver_checkpoint,0.09111111111111111,256,,86,MB_reported,132896,target
+3bet-flop-1-je-avx512-5,3bet-flop-1,JESolver 1085,AVX512 fast,cold,10.32802408,cold_wall,4.292,5.502,10.142,solver_checkpoint,0.09461111111111112,272,,64,MB_reported,132896,target
+3bet-flop-1-reference,3bet-flop-1,Inariba 9d1509f,f32,cold,20.11468749,in_process_wall,9.5483249,12.39585166,,in_process_wall,0.20865699979994032,284,2.11041579,108568,KiB_RSS,,budget
+3bet-flop-2-aligned-reference,3bet-flop-2,Inariba 9d1509f,f32,cold,45.40543101,in_process_wall,45.40542901,,,in_process_wall,0.46309290991889107,152,4.92059496,480548,KiB_RSS,,budget
+3bet-flop-2-dcfr,3bet-flop-2,SolverPT,dcfr,cold,20.64827042,in_process_wall,,,,in_process_wall,19.464566972520615,16,3.63884748,904228,KiB_RSS,558024,time_limit
+3bet-flop-2-je-avx2-5,3bet-flop-2,JESolver 1085,AVX2 fast,cold,20.80251012,cold_wall,,,,solver_checkpoint,0.9429444444444445,96,,244,MB_reported,558024,budget
+3bet-river-1-dcfr,3bet-river-1,SolverPT,dcfr,cold,0.00413272,in_process_wall,0.00242621,0.0026548,0.00413207,in_process_wall,0.0739400585492452,120,0.00120492,2624,KiB_RSS,8,target
+3bet-river-1-hs_dcfr15,3bet-river-1,SolverPT,hs_dcfr15,cold,0.00349369,in_process_wall,0.00233007,0.00267988,0.0034935,in_process_wall,0.09432087341944377,128,0.00109488,2664,KiB_RSS,8,target
+3bet-river-1-hs_dcfr30,3bet-river-1,SolverPT,hs_dcfr30,cold,0.00392797,in_process_wall,0.00300088,0.00300088,0.0039278,in_process_wall,0.082256727748447,136,0.00124872,2660,KiB_RSS,8,target
+3bet-river-1-je-avx2-5,3bet-river-1,JESolver 1085,AVX2 fast,cold,0.07273463,cold_wall,,,,solver_checkpoint,0.0019999999999999996,8,,6,MB_reported,8,target
+3bet-river-1-reference,3bet-river-1,Inariba 9d1509f,f32,cold,0.00113639,in_process_wall,0.00073828,0.00092226,0.00113447,in_process_wall,0.08392821417914496,120,0.0001367,2192,KiB_RSS,,target
+3bet-river-2-dcfr,3bet-river-2,SolverPT,dcfr,cold,0.00730821,in_process_wall,0.00335491,0.00392227,0.0073079,in_process_wall,0.09490764803356594,184,0.002091,2644,KiB_RSS,12,target
+3bet-river-2-je-avx2-5,3bet-river-2,JESolver 1085,AVX2 fast,cold,0.09414077,cold_wall,,,,solver_checkpoint,0.0029444444444444444,8,,6,MB_reported,12,target
+3bet-river-2-reference,3bet-river-2,Inariba 9d1509f,f32,cold,0.00235183,in_process_wall,0.00117734,0.0016646,0.00235121,in_process_wall,0.07911025153266059,168,0.00024595,2296,KiB_RSS,,target
+3bet-turn-1-dcfr,3bet-turn-1,SolverPT,dcfr,cold,0.56450472,in_process_wall,0.22679831,0.30606631,0.56449672,in_process_wall,0.09867350260416667,224,0.04409115,4952,KiB_RSS,1160,target
+3bet-turn-1-hs_dcfr15,3bet-turn-1,SolverPT,hs_dcfr15,cold,1.09711702,in_process_wall,0.32795546,0.45769778,1.09711077,in_process_wall,0.09558134608798557,408,0.07929362,4908,KiB_RSS,1160,target
+3bet-turn-1-hs_dcfr30,3bet-turn-1,SolverPT,hs_dcfr30,cold,1.26610877,in_process_wall,0.48289942,0.56595565,1.26604163,in_process_wall,0.08591579066382514,440,0.09347061,4980,KiB_RSS,1160,target
+3bet-turn-1-je-avx2-5,3bet-turn-1,JESolver 1085,AVX2 fast,cold,0.28879011,cold_wall,0.255,0.255,0.255,solver_checkpoint,0.057944444444444444,320,,7,MB_reported,1160,target
+3bet-turn-1-reference,3bet-turn-1,Inariba 9d1509f,f32,cold,0.33696171,in_process_wall,0.10140789,0.12333656,0.33696042,in_process_wall,0.09928978814019097,384,0.03745211,4048,KiB_RSS,,target
+3bet-turn-2-dcfr,3bet-turn-2,SolverPT,dcfr,cold,1.84940349,in_process_wall,0.8427384,1.13604388,1.84939006,in_process_wall,0.0983013047112359,296,0.15037459,7968,KiB_RSS,2892,target
+3bet-turn-2-je-avx2-5,3bet-turn-2,JESolver 1085,AVX2 fast,cold,0.80523022,cold_wall,0.264,0.766,0.766,solver_checkpoint,0.03788888888888889,488,,10,MB_reported,2892,target
+3bet-turn-2-reference,3bet-turn-2,Inariba 9d1509f,f32,cold,0.99262564,in_process_wall,0.37055413,0.51231194,0.99262383,in_process_wall,0.09461212158203125,408,0.10210871,6644,KiB_RSS,,target
+srp-flop-1-dcfr,srp-flop-1,SolverPT,dcfr,cold,21.81680328,in_process_wall,,,,in_process_wall,40.685265262921654,14,4.20066028,917768,KiB_RSS,170528,time_limit
+srp-flop-1-hs_dcfr15,srp-flop-1,SolverPT,hs_dcfr15,cold,21.89048622,in_process_wall,,,,in_process_wall,70.15279531478882,14,4.13511173,917752,KiB_RSS,170528,time_limit
+srp-flop-1-hs_dcfr30,srp-flop-1,SolverPT,hs_dcfr30,cold,21.41401516,in_process_wall,,,,in_process_wall,86.15307807922363,14,4.24820381,917816,KiB_RSS,170528,time_limit
+srp-flop-1-je-avx2-5,srp-flop-1,JESolver 1085,AVX2 fast,cold,20.49597293,cold_wall,,,,solver_checkpoint,1.1343333333333334,112,,329,MB_reported,170528,budget
+srp-flop-1-reference,srp-flop-1,Inariba 9d1509f,f32,cold,20.47297637,in_process_wall,,,,in_process_wall,6.49191411336263,50,2.83013509,564052,KiB_RSS,,budget
+srp-flop-2-je-avx2-5,srp-flop-2,JESolver 1085,AVX2 fast,cold,21.2110255,cold_wall,,,,solver_checkpoint,28.093999999999998,24,,765,MB_reported,708552,budget
+srp-flop-2-reference,srp-flop-2,Inariba 9d1509f,f32,cold,,,,,,,,,,,,,memory_guard
+srp-river-1-dcfr,srp-river-1,SolverPT,dcfr,cold,0.02400961,in_process_wall,0.01209441,0.0146896,0.02400917,in_process_wall,0.0958596666653951,280,0.0035413,2724,KiB_RSS,8,target
+srp-river-1-je-avx2-5,srp-river-1,JESolver 1085,AVX2 fast,cold,0.13351344,cold_wall,,,,solver_checkpoint,0.001,8,,6,MB_reported,8,target
+srp-river-1-reference,srp-river-1,Inariba 9d1509f,f32,cold,0.00627319,in_process_wall,0.00330314,0.00375419,0.00627264,in_process_wall,0.09568214416503906,192,0.00081083,2284,KiB_RSS,,target
+srp-river-2-dcfr,srp-river-2,SolverPT,dcfr,cold,0.05066075,in_process_wall,0.01990907,0.0258313,0.05066012,in_process_wall,0.09974489609400432,400,0.00597791,2784,KiB_RSS,12,target
+srp-river-2-je-avx2-5,srp-river-2,JESolver 1085,AVX2 fast,cold,0.19318749,cold_wall,,,,solver_checkpoint,0.0023333333333333335,8,,6,MB_reported,12,target
+srp-river-2-reference,srp-river-2,Inariba 9d1509f,f32,cold,0.05378065,in_process_wall,0.04040554,0.04230108,0.05352634,in_process_wall,0.09442392985026042,392,0.00845599,2312,KiB_RSS,,target
+srp-turn-1-dcfr,srp-turn-1,SolverPT,dcfr,cold,3.27380119,in_process_wall,1.52335064,1.96353949,3.27379598,in_process_wall,0.09609262148539226,384,0.27476102,9756,KiB_RSS,1160,target
+srp-turn-1-hs_dcfr15,srp-turn-1,SolverPT,hs_dcfr15,cold,3.28676756,in_process_wall,1.43312304,1.82882673,3.28676123,in_process_wall,0.09622673193613689,392,0.27769696,9784,KiB_RSS,1160,target
+srp-turn-1-hs_dcfr30,srp-turn-1,SolverPT,hs_dcfr30,cold,3.05941999,in_process_wall,1.55862087,1.94898095,3.0594142,in_process_wall,0.0894784927368164,344,0.27343006,9676,KiB_RSS,1160,target
+srp-turn-1-je-avx2-5,srp-turn-1,JESolver 1085,AVX2 fast,cold,0.81675962,cold_wall,0.771,0.771,0.771,solver_checkpoint,0.06683333333333334,368,,13,MB_reported,1160,target
+srp-turn-1-reference,srp-turn-1,Inariba 9d1509f,f32,cold,1.15658888,in_process_wall,0.45498283,0.5895289,1.15658702,in_process_wall,0.09667396545410156,336,0.13063407,8788,KiB_RSS,,target
+srp-turn-2-dcfr,srp-turn-2,SolverPT,dcfr,cold,10.4977922,in_process_wall,5.76889313,7.98197495,,in_process_wall,0.16751488049825033,500,0.89333935,19748,KiB_RSS,2892,iteration_limit
+srp-turn-2-je-avx2-5,srp-turn-2,JESolver 1085,AVX2 fast,cold,2.42160303,cold_wall,1.316,1.837,2.365,solver_checkpoint,0.08900000000000001,488,,24,MB_reported,2892,target
+srp-turn-2-reference,srp-turn-2,Inariba 9d1509f,f32,cold,4.56087252,in_process_wall,1.75709531,2.39679211,4.56086994,in_process_wall,0.09936459859212239,488,0.48410343,18724,KiB_RSS,,target
+srp-flop-2-dcfr,srp-flop-2,SolverPT,dcfr,cold,,,,,,,,,,,,,memory_guard
+3bet-turn-1-dcfr-locks-cold,3bet-turn-1,SolverPT,dcfr,cold,0.56137134,in_process_wall,0.22890594,0.30706151,0.56136576,in_process_wall,0.09867350260416667,224,0.04414596,4960,KiB_RSS,1160,target
+3bet-turn-1-dcfr-locks-late_lock,3bet-turn-1,SolverPT,dcfr,late_lock,0.54936275,in_process_wall,0.22437512,0.30519599,0.54935669,in_process_wall,0.0970042414135403,216,0.04502093,4988,KiB_RSS,1160,target
+3bet-turn-1-dcfr-locks-both_locks,3bet-turn-1,SolverPT,dcfr,both_locks,0.04713793,in_process_wall,0.02805625,0.02805625,0.04713139,in_process_wall,0.03638267517089844,16,0.00889569,5004,KiB_RSS,1160,target
+3bet-turn-1-dcfr-locks-unlock_all,3bet-turn-1,SolverPT,dcfr,unlock_all,0.55607169,in_process_wall,0.22633451,0.3039016,0.55606566,in_process_wall,0.09867350260416667,224,0.04543747,5004,KiB_RSS,1160,target
+3bet-turn-1-hs_dcfr30-locks-cold,3bet-turn-1,SolverPT,hs_dcfr30,cold,1.03083214,in_process_wall,0.40906844,0.47942838,1.03082623,in_process_wall,0.08591579066382514,440,0.08858779,4964,KiB_RSS,1160,target
+3bet-turn-1-hs_dcfr30-locks-late_lock,3bet-turn-1,SolverPT,hs_dcfr30,late_lock,0.70454368,in_process_wall,0.33522347,0.42939307,0.7045384,in_process_wall,0.09929471545749241,304,0.06443101,4984,KiB_RSS,1160,target
+3bet-turn-1-hs_dcfr30-locks-both_locks,3bet-turn-1,SolverPT,hs_dcfr30,both_locks,0.00986026,in_process_wall,0.00985598,0.00985598,0.00985598,in_process_wall,5.298190646701389e-06,2,0.00457399,5004,KiB_RSS,1160,target
+3bet-turn-1-hs_dcfr30-locks-unlock_all,3bet-turn-1,SolverPT,hs_dcfr30,unlock_all,1.15748998,in_process_wall,0.39571328,0.4687992,1.15747332,in_process_wall,0.08591579066382514,440,0.09617502,5012,KiB_RSS,1160,target
+srp-turn-1-dcfr-locks-cold,srp-turn-1,SolverPT,dcfr,cold,3.25260842,in_process_wall,1.52005007,1.93003431,3.25260197,in_process_wall,0.09609262148539226,384,0.2756122,9712,KiB_RSS,1160,target
+srp-turn-1-dcfr-locks-late_lock,srp-turn-1,SolverPT,dcfr,late_lock,2.87027358,in_process_wall,1.2981115,1.6834683,2.87026879,in_process_wall,0.09827117125193278,352,0.25436772,9800,KiB_RSS,1160,target
+srp-turn-1-dcfr-locks-both_locks,srp-turn-1,SolverPT,dcfr,both_locks,0.19373045,in_process_wall,0.13577563,0.13577563,0.19372551,in_process_wall,0.037384033203125,24,0.03552112,9836,KiB_RSS,1160,target
+srp-turn-1-dcfr-locks-unlock_all,srp-turn-1,SolverPT,dcfr,unlock_all,3.07061913,in_process_wall,1.37864439,1.74739233,3.0706009,in_process_wall,0.09609262148539226,384,0.27540609,9880,KiB_RSS,1160,target
+srp-turn-1-hs_dcfr30-locks-cold,srp-turn-1,SolverPT,hs_dcfr30,cold,2.84892698,in_process_wall,1.41579152,1.81407893,2.84892049,in_process_wall,0.0894784927368164,344,0.24857991,9728,KiB_RSS,1160,target
+srp-turn-1-hs_dcfr30-locks-late_lock,srp-turn-1,SolverPT,hs_dcfr30,late_lock,1.53100819,in_process_wall,1.16639546,1.30192669,1.53100272,in_process_wall,0.09319186210632324,176,0.13947938,9804,KiB_RSS,1160,target
+srp-turn-1-hs_dcfr30-locks-both_locks,srp-turn-1,SolverPT,hs_dcfr30,both_locks,0.03270928,in_process_wall,0.03270434,0.03270434,0.03270434,in_process_wall,1.5894571940104168e-05,2,0.01792458,9840,KiB_RSS,1160,target
+srp-turn-1-hs_dcfr30-locks-unlock_all,srp-turn-1,SolverPT,hs_dcfr30,unlock_all,2.78374437,in_process_wall,1.45580548,1.81471545,2.78373993,in_process_wall,0.0894784927368164,344,0.25156548,9840,KiB_RSS,1160,target

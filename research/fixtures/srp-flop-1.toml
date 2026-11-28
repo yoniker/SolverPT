@@ -1,0 +1,14 @@
+board = "Qs Jh 2h"
+oop_range = "22-JJ,A2s-AJs,K5s-KQs,Q8s-QJs,J8s-JTs,T8s-T9s,97s-98s,86s-87s,76s,65s,54s,ATo-AQo,KJo-KQo,QJo"
+ip_range = "22+,A2s+,K7s+,Q9s+,J9s+,T8s+,98s,87s,76s,65s,54s,A8o+,KTo+,QTo+,JTo"
+starting_pot = 6
+effective_stack = 97
+
+[betting]
+bets = [66]
+raises = []
+all_in = true
+
+[solve]
+max_iterations = 500
+audit_every = 8
