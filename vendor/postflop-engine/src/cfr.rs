@@ -54,6 +54,7 @@ use rayon::prelude::*;
 use crate::br::{self, ExploitReport, StrategyProfile};
 use crate::config::SolveConfig;
 use crate::game::{Game, NodeInfo};
+use crate::nlhe::suits::{self, ChanceGroup, SuitPlan};
 
 /// Fork a chance node across threads only when it has at least this many outcomes.
 ///
@@ -337,6 +338,31 @@ impl Array {
             Array::F32(v) => out.copy_from_slice(&v[off..off + n]),
             Array::I16 { data, scales } => {
                 decode(&data[off..off + n], scales[node as usize], out)
+            }
+        }
+    }
+
+    fn decode_permuted(&self, node: u32, off: usize, slots: &[u16], out: &mut [f32]) {
+        let combos = slots.len();
+        if combos == 0 {
+            return;
+        }
+        for (action, row) in out.chunks_exact_mut(combos).enumerate() {
+            let start = off + action * combos;
+            match self {
+                Array::F32(v) => {
+                    let source = &v[start..start + combos];
+                    for (dst, &slot) in row.iter_mut().zip(slots) {
+                        *dst = source[slot as usize];
+                    }
+                }
+                Array::I16 { data, scales } => {
+                    let source = &data[start..start + combos];
+                    let scale = scales[node as usize] / Q_MAX;
+                    for (dst, &slot) in row.iter_mut().zip(slots) {
+                        *dst = f32::from(source[slot as usize]) * scale;
+                    }
+                }
             }
         }
     }
@@ -637,6 +663,8 @@ pub struct Solver<G: Game> {
     codec: Vec<f32>,
     mode: StorageMode,
     iteration: u64,
+    suit_reuse_requested: bool,
+    suits: Option<SuitPlan>,
 }
 
 impl<G: Game> Solver<G> {
@@ -652,12 +680,37 @@ impl<G: Game> Solver<G> {
     /// API: the solve, the average strategy and the exploitability report all behave the
     /// same, to within the codec's quantization error.
     pub fn new_with_storage(game: G, mode: StorageMode) -> Self {
+        Self::with_suit_plan(game, mode, false, None)
+    }
+
+    fn with_suit_plan(game: G, mode: StorageMode, requested: bool, suits: Option<SuitPlan>) -> Self {
+        let n = game.num_nodes();
+        let (offsets, sizes, total) = Self::layout(&game, suits.as_ref());
+        Self {
+            game,
+            offsets,
+            sizes,
+            regrets: Array::new(mode, total, n),
+            strat_sum: Array::new(mode, total, n),
+            scratch: Scratch::new(),
+            codec: Vec::new(),
+            mode,
+            iteration: 0,
+            suit_reuse_requested: requested,
+            suits,
+        }
+    }
+
+    fn layout(game: &G, suits: Option<&SuitPlan>) -> (Vec<u32>, Vec<u32>, usize) {
         let n = game.num_nodes();
         let mut offsets = vec![u32::MAX; n];
         let mut sizes = vec![0u32; n];
         let mut total = 0usize;
         for node in 0..n {
             if let NodeInfo::Decision { player, num_actions } = game.node(node as u32) {
+                if suits.is_some_and(|plan| plan.is_alias(node as u32)) {
+                    continue;
+                }
                 let size = num_actions.saturating_mul(game.combo_count(node as u32, player));
                 // `offsets` is `u32` with `u32::MAX` reserved as the non-decision
                 // sentinel, so every region must start below `u32::MAX`. Past that
@@ -679,17 +732,7 @@ impl<G: Game> Solver<G> {
                 total += size;
             }
         }
-        Solver {
-            game,
-            offsets,
-            sizes,
-            regrets: Array::new(mode, total, n),
-            strat_sum: Array::new(mode, total, n),
-            scratch: Scratch::new(),
-            codec: Vec::new(),
-            mode,
-            iteration: 0,
-        }
+        (offsets, sizes, total)
     }
 
     pub fn game(&self) -> &G {
@@ -728,15 +771,51 @@ impl<G: Game> Solver<G> {
         self.regrets.entries()
     }
 
+    /// Auxiliary size of the active suit plan, excluding regret and strategy arrays.
+    pub fn suit_plan_bytes(&self) -> usize {
+        self.suits.as_ref().map_or(0, SuitPlan::bytes)
+    }
 
+    /// Number of suit permutations in the plan used by training.
+    pub fn training_suit_permutations(&self) -> usize {
+        self.suits.as_ref().map_or(1, |plan| plan.group.len())
+    }
 }
 
 impl Solver<crate::nlhe::NlheGame> {
+    /// Optional suit reuse in training. Retains all physical cards and legal
+    /// deviations for ordinary strategy queries and full best responses.
+    pub fn new_with_suit_reuse(game: crate::nlhe::NlheGame, mode: StorageMode) -> Self {
+        let plan = SuitPlan::build(&game, suits::automorphisms(&game));
+        Self::with_suit_plan(game, mode, true, plan)
+    }
+
     /// Edits the feasible strategies while preserving the compiled public and card tree.
     /// The existing average strategy can be audited under the new constraints before
-    /// the caller decides whether to reset training.
+    /// the caller decides whether to reset training. A changed suit plan resets
+    /// training since one old node's arrays cannot represent multiple new ones.
     pub fn replace_locks(&mut self, locks: &[crate::config::NodeLock]) -> Result<(), String> {
-        self.game.replace_locks(locks)
+        self.game.replace_locks(locks)?;
+        if self.suit_reuse_requested {
+            let group = suits::automorphisms(&self.game);
+            let same = self.suits.as_ref().map_or(group.len() == 1, |plan| plan.group == group);
+            if !same {
+                let plan = SuitPlan::build(&self.game, group);
+                if self.suits.is_some() || plan.is_some() {
+                    let (offsets, sizes, total) = Self::layout(&self.game, plan.as_ref());
+                    let n = self.game.num_nodes();
+                    self.offsets = offsets;
+                    self.sizes = sizes;
+                    self.suits = plan;
+                    self.regrets = Array::new(self.mode, 0, 0);
+                    self.strat_sum = Array::new(self.mode, 0, 0);
+                    self.regrets = Array::new(self.mode, total, n);
+                    self.strat_sum = Array::new(self.mode, total, n);
+                    self.iteration = 0;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -798,6 +877,7 @@ impl<G: Game + Sync> Solver<G> {
             dec: &mut self.codec,
             update,
             fork: true,
+            suits: self.suits.as_ref(),
         };
         ctx.walk(root, hero, h_off, hn, o_off, on, out);
     }
@@ -815,7 +895,9 @@ impl<G: Game> Solver<G> {
     /// never accumulated, and a reach-weighted average of a constant would only
     /// reproduce it up to rounding anyway.
     pub fn average_strategy(&self, node: u32) -> Vec<f32> {
-        let size = self.sizes[node as usize] as usize;
+        let representative = self.suits.as_ref().and_then(|p| p.alias(node, 0))
+            .map_or(node, |(representative, _)| representative);
+        let size = self.sizes[representative as usize] as usize;
         let mut out = vec![0.0; size];
         self.average_strategy_into(node, &mut out);
         out
@@ -832,10 +914,15 @@ impl<G: Game> Solver<G> {
             out[..size].copy_from_slice(lock);
             return;
         }
-        let off = self.offsets[node as usize] as usize;
         // Materialize the region into `out` (a copy in `f32` mode, a decode when
         // compressed) and normalize it in place.
-        self.strat_sum.decode_into(node, off, &mut out[..num_actions * n_combo]);
+        if let Some((representative, slots)) = self.suits.as_ref().and_then(|p| p.alias(node, player)) {
+            let off = self.offsets[representative as usize] as usize;
+            self.strat_sum.decode_permuted(representative, off, slots, &mut out[..size]);
+        } else {
+            let off = self.offsets[node as usize] as usize;
+            self.strat_sum.decode_into(node, off, &mut out[..size]);
+        }
         let uniform = 1.0 / num_actions as f32;
         for i in 0..n_combo {
             let mut total = 0.0f32;
@@ -908,6 +995,7 @@ struct Cfr<'a, G: Game> {
     /// Only the `parallel` feature reads it; without rayon every walk is sequential.
     #[cfg_attr(not(feature = "parallel"), allow(dead_code))]
     fork: bool,
+    suits: Option<&'a SuitPlan>,
 }
 
 impl<G: Game + Sync> Cfr<'_, G> {
@@ -929,6 +1017,99 @@ impl<G: Game + Sync> Cfr<'_, G> {
              edges preserve combo sets (invariant 1 in crate::game)"
         );
         have
+    }
+
+    #[cfg(feature = "parallel")]
+    fn parallel_chance(
+        &self, node: u32, hero: u8, h_off: usize, o_off: usize, count: usize,
+        outcome: impl Fn(usize) -> usize + Sync,
+    ) -> Vec<Vec<f32>> {
+        // Representatives come from distinct physical child subtrees, so each
+        // task owns disjoint regret and strategy regions.
+        let (store, offsets, sizes, update, suits) =
+            (self.store, self.offsets, self.sizes, self.update, self.suits);
+        let game = self.game;
+        let parent: &[f32] = &self.scratch.buf;
+        (0..count)
+            .into_par_iter()
+            .map_init(|| (Scratch::new(), Vec::new()), |(sc, dec), k| {
+                let edge = game.chance_outcome(node, outcome(k));
+                let map_h = edge.parent_of_child[hero as usize];
+                let map_o = edge.parent_of_child[(1 - hero) as usize];
+                let (chn, con) = (map_h.len(), map_o.len());
+                sc.top = 0;
+                let ch = sc.alloc(chn);
+                let co = sc.alloc(con);
+                let out = sc.alloc(chn);
+                for (t, &p) in map_h.iter().enumerate() {
+                    sc.buf[ch + t] = parent[h_off + p as usize];
+                }
+                for (t, &p) in map_o.iter().enumerate() {
+                    sc.buf[co + t] = parent[o_off + p as usize] * edge.weight;
+                }
+                let mut ctx = Cfr {
+                    game, store, offsets, sizes, update, suits,
+                    scratch: sc,
+                    dec,
+                    fork: false,
+                };
+                ctx.walk(edge.child, hero, ch, chn, co, con, out);
+                sc.buf[out..out + chn].to_vec()
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_reused_chance(
+        &mut self, node: u32, hero: u8, h_off: usize, o_off: usize, out: usize, hn: usize,
+        group: &ChanceGroup,
+    ) {
+        let game = self.game;
+        self.scratch.zero(out, hn);
+        #[cfg(feature = "parallel")]
+        if self.fork && group.outcomes.len() >= PAR_MIN_OUTCOMES {
+            let results = self.parallel_chance(node, hero, h_off, o_off, group.outcomes.len(),
+                |k| group.outcomes[k]);
+            for (k, expansion) in group.expand.iter().enumerate() {
+                let slots = group.parent_slots(game, node, hero, k);
+                let values = &results[expansion.slot];
+                for (&p, &value) in slots.iter().zip(values) {
+                    self.scratch.buf[out + p as usize] += value;
+                }
+            }
+            return;
+        }
+
+        let mut results = [0usize; crate::cards::NUM_CARDS];
+        let save = self.scratch.top;
+        for (slot, &k) in group.outcomes.iter().enumerate() {
+            let edge = game.chance_outcome(node, k);
+            let map_h = edge.parent_of_child[hero as usize];
+            let map_o = edge.parent_of_child[(1 - hero) as usize];
+            let (chn, con) = (map_h.len(), map_o.len());
+            let child_out = self.scratch.alloc(chn);
+            results[slot] = child_out;
+            let keep = self.scratch.top;
+            let ch = self.scratch.alloc(chn);
+            let co = self.scratch.alloc(con);
+            for (t, &p) in map_h.iter().enumerate() {
+                self.scratch.buf[ch + t] = self.scratch.buf[h_off + p as usize];
+            }
+            for (t, &p) in map_o.iter().enumerate() {
+                self.scratch.buf[co + t] = self.scratch.buf[o_off + p as usize] * edge.weight;
+            }
+            self.walk(edge.child, hero, ch, chn, co, con, child_out);
+            self.scratch.top = keep;
+        }
+        // Preserve the ordinary ascending physical-card reduction order.
+        for (k, expansion) in group.expand.iter().enumerate() {
+            let slots = group.parent_slots(game, node, hero, k);
+            let value = results[expansion.slot];
+            for (t, &p) in slots.iter().enumerate() {
+                self.scratch.buf[out + p as usize] += self.scratch.buf[value + t];
+            }
+        }
+        self.scratch.top = save;
     }
 
     /// Writes hero's counterfactual value vector for the subtree at `node` into
@@ -953,46 +1134,13 @@ impl<G: Game + Sync> Cfr<'_, G> {
                 let (r, w) = read_write(&mut self.scratch.buf, o_off, on, out, hn);
                 g.terminal_utility(node, hero, r, w);
             }
+            NodeInfo::Chance { .. } if self.suits.and_then(|p| p.chance(node)).is_some() => {
+                let group = self.suits.and_then(|p| p.chance(node)).unwrap();
+                self.walk_reused_chance(node, hero, h_off, o_off, out, hn, group);
+            }
             #[cfg(feature = "parallel")]
             NodeInfo::Chance { num_outcomes } if self.fork && num_outcomes >= PAR_MIN_OUTCOMES => {
-                // PARALLEL MAP: one task per outcome, each with its own arena and its own
-                // node-disjoint slice of storage (see `Store`). `map_init` keeps one arena
-                // per rayon worker alive across the outcomes it happens to take, so the
-                // steady state allocates only the returned value vectors.
-                let (store, offsets, sizes, update) =
-                    (self.store, self.offsets, self.sizes, self.update);
-                let parent: &[f32] = &self.scratch.buf;
-                let results: Vec<Vec<f32>> = (0..num_outcomes)
-                    .into_par_iter()
-                    .map_init(|| (Scratch::new(), Vec::new()), |(sc, dec), k| {
-                        let edge = g.chance_outcome(node, k);
-                        let map_h = edge.parent_of_child[hero as usize];
-                        let map_o = edge.parent_of_child[(1 - hero) as usize];
-                        let (chn, con) = (map_h.len(), map_o.len());
-                        sc.top = 0;
-                        let ch = sc.alloc(chn);
-                        let co = sc.alloc(con);
-                        let cout = sc.alloc(chn);
-                        for (t, &p) in map_h.iter().enumerate() {
-                            sc.buf[ch + t] = parent[h_off + p as usize];
-                        }
-                        for (t, &p) in map_o.iter().enumerate() {
-                            sc.buf[co + t] = parent[o_off + p as usize] * edge.weight;
-                        }
-                        let mut ctx = Cfr {
-                            game: g,
-                            store,
-                            offsets,
-                            sizes,
-                            scratch: sc,
-                            dec,
-                            update,
-                            fork: false,
-                        };
-                        ctx.walk(edge.child, hero, ch, chn, co, con, cout);
-                        sc.buf[cout..cout + chn].to_vec()
-                    })
-                    .collect();
+                let results = self.parallel_chance(node, hero, h_off, o_off, num_outcomes, |k| k);
 
                 // SEQUENTIAL REDUCE, ascending outcome order — the same order and the same
                 // additions the sequential branch below performs, so the sum is bit-identical
@@ -1066,6 +1214,9 @@ impl<G: Game + Sync> Cfr<'_, G> {
                             );
                         }
                     },
+                }
+                if let Some(plan) = self.suits.filter(|_| locked.is_none()) {
+                    plan.project(node, player, &mut self.scratch.buf[sig..sig + size]);
                 }
                 for a in 0..num_actions {
                     if locked.is_some_and(|p| p[a * hn..(a + 1) * hn].iter().all(|&v| v == 0.0)) {
@@ -1175,6 +1326,9 @@ impl<G: Game + Sync> Cfr<'_, G> {
                             );
                         }
                     },
+                }
+                if let Some(plan) = self.suits.filter(|_| locked.is_none()) {
+                    plan.project(node, player, &mut self.scratch.buf[sig..sig + size]);
                 }
                 self.scratch.zero(out, hn);
                 for a in 0..num_actions {

@@ -85,6 +85,7 @@ The river, turn, and flop examples reached 0.1% pot on the cloud CPU. The curren
 ## Research
 
 - [How JESolver 1085 works](research/jesolver-implementation.md)
+- [Exact suit reuse and independent nodelocks](research/suit-reuse.md)
 - [JESolver binary and runtime comparison](research/jesolver-runtime.md)
 - [Solver design for speed, nodelocks, explanations, and teaching](research/solver-design.md)
 - [Algorithms and solver implementations](research/landscape.md)

@@ -141,6 +141,7 @@ use crate::tree::{GameTree, Node, NodeKind, Terminal as TreeTerminal, NO_CHILD};
 
 mod runout;
 use runout::RunoutPayoff;
+pub(crate) mod suits;
 
 /// Sentinel for "this node has no side-table entry".
 const NONE: u32 = u32::MAX;
