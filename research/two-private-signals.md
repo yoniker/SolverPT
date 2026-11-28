@@ -20,6 +20,12 @@ For a scored vertex the value is affine in the prior tick. The lower envelope of
 
 The line sweep and envelope construction take $O(N^2\log N)$ time and $O(N^2)$ temporary space with two free coordinates. One locked coordinate reduces construction to $O(N\log N)$ time and $O(N)$ space. The steady schedule stores $R$ optimal intervals and looks up a minimizing vertex in $O(\log R)$. Worst-case $R$ is bounded by the number of candidate vertices and the number of supported prior ticks. Small schedules in the benchmark are empirical. Ordered line sweeps are established computational geometry. [estimate+math] · [Edelsbrunner and Guibas, *Topologically Sweeping an Arrangement*](https://pub.ista.ac.at/~edels/Papers/1989-01a-TopologicalSweep.pdf)
 
+### Prune within each line
+
+Along a swept line, both setup value functions are convex in the same coordinate $t$. Let $t_0$ and $t_1$ be their leftmost minimizers. At a point before both, moving to $\min(t_0,t_1)$ weakly lowers both values. At a point after both, moving to $\max(t_0,t_1)$ does the same. Both setup weights are nonnegative, so deleting the outer vertices preserves the minimum at every prior. Every retained vertex is feasible and every discarded one has a dominating replacement on the same line.
+
+The sweep skips output while both right slopes are negative. It outputs vertices from the first nonnegative setup slope and stops after both are nonnegative. The final point on a line is a fallback for any setup that decreases through the domain. Process all coincident crossings before checking the slopes. This can retain the same geometric point on several lines, so the count is the number of records passed to the global envelope. Sorting the retained records gets cheaper. The worst-case build bounds stay the same. [estimate+math]
+
 ## Recover both strategies
 
 For a minimizing $q$, select the better label at each strictly ranked free type and honor every first-player lock. Write the weighted payoff gradient for the resulting first-player policy as $g$. Changing the label mix $	heta_i$ at a tied free type adds $	heta_i d_i$ to the gradient, where $0\le\theta_i\le1$ and $d_i$ is its weighted gradient difference. The second player's coordinate is a best response when the corresponding component of $g$ is zero in the interior, nonnegative at 0, or nonpositive at 1. A locked coordinate imposes no gradient condition. Convex optimality of the minimizing $q$ ensures a feasible choice of tie mixes.
@@ -42,7 +48,7 @@ taskset -c 1 /tmp/signal_switch_two_signals bench 12 128
 taskset -c 1 /tmp/signal_switch_two_signals bench 12 128 schedule-first
 ```
 
-The solve command uses 20 types per setup, a root probability of $300/4096$, and a lock of $17/64$ on the decision for the first private bit. Use `-1` for a free decision. The checks compare every swept vertex and both exact payoff sums with the reference, then compare all 4,097 prior ticks in 72 test modes. They audit 1,153 equilibrium profiles and two hand-computed nonzero gains. Test cases include parallel and coincident lines, both endpoint priors, and cases with both second-player coordinates locked. [measured@AMD EPYC 9V74]
+The solve command uses 20 types per setup, a root probability of $300/4096$, and a lock of $17/64$ on the decision for the first private bit. Use `-1` for a free decision. The checks compare every unpruned swept vertex and both exact payoff sums with the reference, then compare all 4,097 prior ticks in 72 test modes for both schedules. They audit 1,729 equilibrium profiles and two hand-computed nonzero gains. Test cases include parallel and coincident lines, both endpoint priors, and cases with both second-player coordinates locked. Address and undefined-behavior sanitizer runs cover the checks and a small benchmark. [measured@AMD EPYC 9V74]
 
 ## Measurements
 
@@ -57,8 +63,24 @@ Six processes on one pinned EPYC 9V74 vCPU, Linux x86-64 and GCC 14.2.0. Each pr
 | 128 | 2 | 24,061 | 118.5 | 15.3839 | 4.6942 |
 | 128 | 1 | 142 | 63.5 | 0.0950 | 0.0167 |
 
-At 128 types per setup with both coordinates free, no schedule retained more than 126 intervals. The lookup took 0.037 µs per query and recovering and auditing both strategies took 6.53 µs per query. A lookup using a scan of the prepared vertex scores took 73.6 µs before recovery. Cold construction of the scheduled solver was slower on the smallest modes. Peak process RSS was 9,728 KiB with both methods resident for comparison. The raw measurements are in [two-signal-benchmark.csv](two-signal-benchmark.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+In this benchmark at 128 types per setup with both coordinates free, no schedule retained more than 126 intervals. The lookup took 0.037 µs per query and recovering and auditing both strategies took 6.53 µs per query. A lookup using a scan of the prepared vertex scores took 73.6 µs before recovery. Cold construction of the scheduled solver was slower on the smallest modes. Peak process RSS was 9,728 KiB with both methods resident for comparison. The raw measurements are in [two-signal-benchmark.csv](two-signal-benchmark.csv). [measured@AMD EPYC 9V74, 1 vCPU]
 
-## Next experiment
+### Pruning results
 
-On each swept line, both setup value functions are convex. Test whether using this structure to prune obvious nonoptimal vertices before the global envelope reduces setup time. Use the full sweep as the control and run the same exact value and best-response checks.
+A second run with the same seed and build-order protocol compared both sweep versions in each trial. Each checked 92,160 equilibria against the direct value and full audit. Median candidate records and total build times are below. `solve` uses the pruned schedule. The raw measurements are in [two-signal-pruning.csv](two-signal-pruning.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Types per setup | Free coordinates | Candidate records, full → pruned | Full build, ms | Pruned build, ms |
+|---:|---:|---:|---:|---:|
+| 8 | 2 | 125 → 109 | 0.0172 | 0.0170 |
+| 32 | 2 | 1,606 → 1,222 | 0.2676 | 0.2606 |
+| 64 | 2 | 6,185.5 → 4,316.5 | 1.1553 | 1.0828 |
+| 128 | 2 | 24,061 → 15,592.5 | 4.8592 | 4.2082 |
+| 128 | 1 | 142 → 64 | 0.0160 | 0.0131 |
+
+At the largest two-coordinate size, median direct setup was 15.1843 ms. The pruned version retained a median 118.5 strategy intervals. Its median prepared lookup took 0.0344 µs, followed by 6.1772 µs to recover and audit both strategies. Peak process RSS was 9,856 KiB with all methods present. [measured@AMD EPYC 9V74, 1 vCPU]
+
+## Pick up here
+
+The two-signal benchmark uses one deterministic family of payoffs clustered around different setup optima. Add a family with many nearly parallel indifference lines and with many coincident ties. Check whether the number of schedule intervals stays compact and quantify how tie count changes recovery cost. Start with `check` and preserve the exact terminal audit as a control for any cached certificate.
+
+A linear lower bound on interval count already holds in one dimension with a continuous prior. Put distinct hinges $h_j$ in $F_0(x)=\sum_j |x-h_j|$, with $F_1(x)=-Cx$ and $C>0$. As the prior rises, the increasing tilt makes each successive hinge from the median up optimal on an interval. A finite prior grid caps the retained count. The precise worst-case growth with two free coordinates remains open here. [estimate+math]

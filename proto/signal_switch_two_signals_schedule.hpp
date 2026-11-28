@@ -9,9 +9,12 @@ inline Integer direction(Affine line, Affine action_difference) {
     const Integer slope = action_difference.x * line.y - action_difference.y * line.x;
     return line.y > 0 ? slope : -slope;
 }
+
 }  // namespace detail
 
-inline std::vector<Vertex> swept_vertices(const Mode& mode) {
+enum class SweepCandidates { all, between_minima };
+
+inline std::vector<Vertex> swept_vertices(const Mode& mode, SweepCandidates choice = SweepCandidates::all) {
     if (const auto q = fixed_policy(mode)) return {score_vertex(mode, *q)};
     const auto lines = lines_for(mode);
     const auto boundary = fixed_boundary(mode);
@@ -19,10 +22,11 @@ inline std::vector<Vertex> swept_vertices(const Mode& mode) {
         Point point;
         std::size_t line;
     };
+    const bool prune = choice == SweepCandidates::between_minima;
     std::vector<Crossing> events;
     events.reserve(lines.size());
     std::vector<Vertex> vertices;
-    vertices.reserve(boundary ? lines.size() : lines.size() * (lines.size() - 1) / 2);
+    vertices.reserve(boundary || prune ? lines.size() : lines.size() * (lines.size() - 1) / 2);
     const auto end = boundary ? *boundary + 1 : lines.size();
     for (std::size_t i = boundary.value_or(0); i < end; ++i) {
         const Affine line = lines[i].equality;
@@ -33,10 +37,9 @@ inline std::vector<Vertex> swept_vertices(const Mode& mode) {
             if (q) events.push_back({*q, j});
         }
         if (events.empty()) continue;
-        std::sort(events.begin(), events.end(), [vertical = line.y == 0](Crossing a, Crossing b) {
-            const Integer qa = vertical ? a.point.y : a.point.x;
-            const Integer qb = vertical ? b.point.y : b.point.x;
-            return qa * b.point.denominator < qb * a.point.denominator;
+        const auto coordinate = [vertical = line.y == 0](Point q) { return vertical ? q.y : q.x; };
+        std::sort(events.begin(), events.end(), [&](const Crossing& a, const Crossing& b) {
+            return coordinate(a.point) * b.point.denominator < coordinate(b.point) * a.point.denominator;
         });
 
         // Initialize the affine sums immediately before the first crossing.
@@ -53,19 +56,35 @@ inline std::vector<Vertex> swept_vertices(const Mode& mode) {
             }
             active[mode.setup(row)] += lock_ticks * type.labels[0] + probability * delta;
         }
-        for (const Crossing& event : events) {
+        const auto score_active = [&](Point q) {
+            return Vertex{q, {numerator(active[0], q), numerator(active[1], q)}};
+        };
+        for (auto crossing = events.begin(); crossing != events.end(); ++crossing) {
+            const Crossing& event = *crossing;
             // A tied row has the same value on either side of its crossing,
             // including when several crossings have the same coordinates.
-            if (boundary || i < event.line) {
-                vertices.push_back({event.point, {
-                    numerator(active[0], event.point), numerator(active[1], event.point)
-                }});
+            if (!prune && (boundary || i < event.line)) {
+                vertices.push_back(score_active(event.point));
             }
             const Line& crossed = lines[event.line];
             if (crossed.type >= 0) {
                 const Integer change = detail::direction(line, crossed.equality) > 0
                     ? lock_ticks : -lock_ticks;
                 active[mode.setup(crossed.type)] += change * crossed.equality;
+            }
+            if (prune) {
+                const auto next = crossing + 1;
+                const bool last = next == events.end();
+                if (!last && coordinate(event.point) * next->point.denominator
+                        == coordinate(next->point) * event.point.denominator) continue;
+                // The first nonnegative right derivative is a leftmost
+                // minimizer. The right endpoint is the fallback for each setup.
+                const bool reached_first_min = last || detail::direction(line, active[0]) >= 0;
+                const bool reached_second_min = last || detail::direction(line, active[1]) >= 0;
+                if (reached_first_min || reached_second_min) {
+                    vertices.push_back(score_active(event.point));
+                }
+                if (reached_first_min && reached_second_min) break;
             }
         }
     }
