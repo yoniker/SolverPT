@@ -75,6 +75,8 @@ pub struct DcfrParams {
     pub floor_regrets_at_zero: bool,
     /// Discount cumulative regret as well as reweighting the average strategy.
     pub discount_regrets: bool,
+    /// Number of initial sweeps excluded from the strategy average.
+    pub averaging_delay: u64,
 }
 
 impl Default for DcfrParams {
@@ -85,6 +87,7 @@ impl Default for DcfrParams {
             gamma: 2.0,
             floor_regrets_at_zero: false,
             discount_regrets: true,
+            averaging_delay: 0,
         }
     }
 }
@@ -98,15 +101,22 @@ impl DcfrParams {
             gamma: cfg.gamma,
             floor_regrets_at_zero: cfg.regret_floor,
             discount_regrets: true,
+            averaging_delay: 0,
         }
     }
 
     /// Alternating CFR+ with linear strategy averaging and no delay.
     pub fn cfr_plus() -> Self {
+        Self::cfr_plus_with_delay(0)
+    }
+
+    /// Alternating CFR+ with average weights proportional to `max(t - delay, 0)`.
+    pub fn cfr_plus_with_delay(delay: u64) -> Self {
         Self {
             gamma: 1.0,
             floor_regrets_at_zero: true,
             discount_regrets: false,
+            averaging_delay: delay,
             ..Self::default()
         }
     }
@@ -123,6 +133,7 @@ struct IterationUpdate {
 impl IterationUpdate {
     fn new(iteration: u64, params: &DcfrParams) -> Self {
         let t = iteration as f64;
+        let averaged = iteration.saturating_sub(params.averaging_delay) as f64;
         let discount = |exponent| {
             if params.discount_regrets {
                 let power = t.powf(exponent);
@@ -134,7 +145,11 @@ impl IterationUpdate {
         Self {
             positive: discount(params.alpha),
             negative: discount(params.beta),
-            strategy: (t / (t + 1.0)).powf(params.gamma) as f32,
+            strategy: if averaged == 0.0 {
+                0.0
+            } else {
+                (averaged / (averaged + 1.0)).powf(params.gamma) as f32
+            },
             floor: params.floor_regrets_at_zero,
         }
     }
@@ -458,6 +473,12 @@ impl Store {
 /// Fills `out` (action-major, `n_act * n_combo`) with regret matching over `regrets`:
 /// `sigma(a) ∝ max(R(a), 0)`, uniform when no action has positive regret.
 pub(crate) fn regret_matching(regrets: &[f32], n_act: usize, n_combo: usize, out: &mut [f32]) {
+    match n_act {
+        2 => return regret_matching_rows::<2>(regrets, n_combo, out),
+        3 => return regret_matching_rows::<3>(regrets, n_combo, out),
+        4 => return regret_matching_rows::<4>(regrets, n_combo, out),
+        _ => {}
+    }
     let uniform = 1.0 / n_act as f32;
     for i in 0..n_combo {
         let mut sum = 0.0f32;
@@ -477,6 +498,40 @@ pub(crate) fn regret_matching(regrets: &[f32], n_act: usize, n_combo: usize, out
             for a in 0..n_act {
                 out[a * n_combo + i] = uniform;
             }
+        }
+    }
+}
+
+/// The common small menus have a fixed number of contiguous action rows.
+/// Give the compiler that layout so it can normalize several combos together.
+fn regret_matching_rows<const ACTIONS: usize>(
+    regrets: &[f32],
+    combos: usize,
+    mut out: &mut [f32],
+) {
+    let inputs: [&[f32]; ACTIONS] =
+        std::array::from_fn(|action| &regrets[action * combos..(action + 1) * combos]);
+    let mut outputs: [&mut [f32]; ACTIONS] = std::array::from_fn(|_| {
+        let (row, rest) = std::mem::take(&mut out).split_at_mut(combos);
+        out = rest;
+        row
+    });
+    let uniform = 1.0 / ACTIONS as f32;
+    for combo in 0..combos {
+        let positive = inputs.map(|row| {
+            let value = row[combo];
+            if value > 0.0 { value } else { 0.0 }
+        });
+        let total = positive.iter().sum::<f32>();
+        let inverse = 1.0 / total;
+        for (row, value) in outputs.iter_mut().zip(positive) {
+            row[combo] = if total <= 0.0 {
+                uniform
+            } else if value > 0.0 {
+                value * inverse
+            } else {
+                0.0
+            };
         }
     }
 }
@@ -1560,6 +1615,22 @@ mod compressed_tests {
 mod tests {
     use super::*;
     use crate::game::ChanceEdge;
+
+    #[test]
+    fn cfr_plus_delay_excludes_early_strategies_and_weights_later_ones_linearly() {
+        let params = DcfrParams::cfr_plus_with_delay(2);
+        let mut average = 0.0;
+        for iteration in 1..=5 {
+            let update = IterationUpdate::new(iteration, &params);
+            average = (average + iteration as f32) * update.strategy;
+            if iteration <= 2 {
+                assert_eq!(average, 0.0);
+            }
+        }
+        // The stored weighted sum is scaled by 1/(5 - 2 + 1).
+        let expected = (3.0 + 2.0 * 4.0 + 3.0 * 5.0) / 4.0;
+        assert!((average - expected).abs() < 1e-6);
+    }
 
     /// Smallest game that exercises the chance machinery the NLHE tree will lean on:
     /// a chance edge that **shrinks** both players' combo sets, with a different

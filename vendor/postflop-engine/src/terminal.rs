@@ -30,10 +30,9 @@
 //! * [`showdown_ev_ranked`]: O(N + M) merged sweep over two rank-sorted sides.
 //! * [`showdown_ev`]: the two above combined (ranks rebuilt every call).
 //!
-//! The sweeps allocate nothing. Scratch state is fixed-size stack arrays
-//! (`[f64; 52]` per-card sums, one `[f64; 1326]` per-combo lookup); the only
-//! heap in this module is the `Vec`s inside [`SortedRanks`], built once and
-//! cached, and the caller's output buffer.
+//! The sweeps allocate nothing. Compiled boards supply a mapping to the
+//! opponent's slot for the same hand. Standalone callers can instead build
+//! the lookup from their hand lists, including repeated hands.
 
 use crate::cards::{Card, NUM_CARDS};
 use crate::evaluator::eval7;
@@ -56,13 +55,13 @@ fn shares_card(h: Hand, v: Hand) -> bool {
     h.0 == v.0 || h.0 == v.1 || h.1 == v.0 || h.1 == v.1
 }
 
-/// Accumulates total reach, per-card reach and per-combo reach over one side.
+/// Accumulates total and per-card reach over one side.
 /// Returns the total. O(M).
 fn accumulate(
     hands: &[Hand],
     reach: &[f32],
     by_card: &mut [f64; NUM_CARDS],
-    by_combo: &mut [f64; NUM_COMBOS],
+    mut record_combo: impl FnMut(Hand, f64),
 ) -> f64 {
     let mut total = 0.0f64;
     for (h, &w) in hands.iter().zip(reach) {
@@ -74,7 +73,7 @@ fn accumulate(
         total += w;
         by_card[h.0 as usize] += w;
         by_card[h.1 as usize] += w;
-        by_combo[combo_index(h.0, h.1)] += w;
+        record_combo(*h, w);
     }
     total
 }
@@ -110,11 +109,47 @@ pub fn fold_ev(
 
     let mut by_card = [0f64; NUM_CARDS];
     let mut by_combo = [0f64; NUM_COMBOS];
-    let total = accumulate(villain, villain_reach, &mut by_card, &mut by_combo);
+    let total = accumulate(villain, villain_reach, &mut by_card, |h, w| {
+        by_combo[combo_index(h.0, h.1)] += w;
+    });
+    fold_values(hero, payoff, out, total, &by_card, |_, h| by_combo[combo_index(h.0, h.1)]);
+}
 
-    for (h, o) in hero.iter().zip(out.iter_mut()) {
-        let live = total - by_card[h.0 as usize] - by_card[h.1 as usize]
-            + by_combo[combo_index(h.0, h.1)];
+/// Fold values when both ranges contain unique combos and the board supplies
+/// the matching opponent slot for each hero combo.
+pub(crate) fn fold_ev_mapped(
+    hero: &[Hand],
+    villain: &[Hand],
+    villain_reach: &[f32],
+    matching: &[u16],
+    payoff: f64,
+    out: &mut [f32],
+) {
+    assert_eq!(villain.len(), villain_reach.len(), "villain/reach length mismatch");
+    assert_eq!(hero.len(), out.len(), "out/hero length mismatch");
+    debug_assert_eq!(hero.len(), matching.len());
+    let mut by_card = [0f64; NUM_CARDS];
+    let total = accumulate(villain, villain_reach, &mut by_card, |_, _| {});
+    fold_values(hero, payoff, out, total, &by_card, |i, _| {
+        matching_reach(villain_reach, matching[i])
+    });
+}
+
+#[inline]
+fn matching_reach(reach: &[f32], slot: u16) -> f64 {
+    f64::from(reach.get(usize::from(slot)).copied().unwrap_or(0.0))
+}
+
+fn fold_values(
+    hero: &[Hand],
+    payoff: f64,
+    out: &mut [f32],
+    total: f64,
+    by_card: &[f64; NUM_CARDS],
+    exact: impl Fn(usize, Hand) -> f64,
+) {
+    for (i, (&h, o)) in hero.iter().zip(out.iter_mut()).enumerate() {
+        let live = total - by_card[h.0 as usize] - by_card[h.1 as usize] + exact(i, h);
         *o = (payoff * live) as f32;
     }
 }
@@ -211,14 +246,61 @@ pub fn showdown_ev_ranked(
     chop: f64,
     out: &mut [f32],
 ) {
+    let mut all_card = [0f64; NUM_CARDS];
+    let mut all_combo = [0f64; NUM_COMBOS];
+    let all_total = accumulate(villain, villain_reach, &mut all_card, |h, w| {
+        all_combo[combo_index(h.0, h.1)] += w;
+    });
+    showdown_values(
+        hero, hero_ranks, villain, villain_ranks, villain_reach,
+        win, lose, chop, out, all_total, &all_card,
+        |_, h| all_combo[combo_index(h.0, h.1)],
+    );
+}
+
+/// Rank sweep with a precomputed matching opponent slot for each hero combo.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn showdown_ev_mapped(
+    hero: &[Hand],
+    hero_ranks: &SortedRanks,
+    villain: &[Hand],
+    villain_ranks: &SortedRanks,
+    villain_reach: &[f32],
+    matching: &[u16],
+    win: f64,
+    lose: f64,
+    chop: f64,
+    out: &mut [f32],
+) {
+    debug_assert_eq!(hero.len(), matching.len());
+    let mut all_card = [0f64; NUM_CARDS];
+    let all_total = accumulate(villain, villain_reach, &mut all_card, |_, _| {});
+    showdown_values(
+        hero, hero_ranks, villain, villain_ranks, villain_reach,
+        win, lose, chop, out, all_total, &all_card,
+        |i, _| matching_reach(villain_reach, matching[i]),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn showdown_values(
+    hero: &[Hand],
+    hero_ranks: &SortedRanks,
+    villain: &[Hand],
+    villain_ranks: &SortedRanks,
+    villain_reach: &[f32],
+    win: f64,
+    lose: f64,
+    chop: f64,
+    out: &mut [f32],
+    all_total: f64,
+    all_card: &[f64; NUM_CARDS],
+    exact: impl Fn(usize, Hand) -> f64,
+) {
     assert_eq!(hero.len(), hero_ranks.len(), "hero/ranks length mismatch");
     assert_eq!(hero.len(), out.len(), "out/hero length mismatch");
     assert_eq!(villain.len(), villain_ranks.len(), "villain/ranks length mismatch");
     assert_eq!(villain.len(), villain_reach.len(), "villain/reach length mismatch");
-
-    let mut all_card = [0f64; NUM_CARDS];
-    let mut all_combo = [0f64; NUM_COMBOS];
-    let all_total = accumulate(villain, villain_reach, &mut all_card, &mut all_combo);
 
     let mut below_card = [0f64; NUM_CARDS];
     let mut below_total = 0f64;
@@ -266,7 +348,7 @@ pub fn showdown_ev_ranked(
             let idx = hero_ranks.order[k] as usize;
             let h = hero[idx];
             let (a, b) = (h.0 as usize, h.1 as usize);
-            let exact = all_combo[combo_index(h.0, h.1)];
+            let exact = exact(idx, h);
             let live = all_total - all_card[a] - all_card[b] + exact;
             let beat = below_total - below_card[a] - below_card[b];
             let tie = tie_total - tie_card[a] - tie_card[b] + exact;

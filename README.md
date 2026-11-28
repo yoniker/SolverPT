@@ -80,10 +80,11 @@ cargo test --locked
 
 The solver uses a vendored MIT-licensed poker engine for range vectors, hand evaluation, discounted regret minimization, and best-response walks. SolverPT adds the spot and session workflow, sizing selection, and full-tree checks after lock edits. [Engine provenance](vendor/postflop-engine/README.md)
 
-The river, turn, and flop examples reached 0.1% pot on the cloud CPU. JESolver Free 1085 solved the matched flop in 11.66–12.16 seconds with AVX2. SolverPT took 75.59 seconds with DCFR and 56.85 seconds with the experimental HS-DCFR(30) schedule. Measurements on the target Mac and Pixel are open. [Matched benchmarks](research/benchmarks.md)
+The river, turn, and flop examples reached 0.1% pot on the cloud CPU. The current SolverPT DCFR build finished the matched flop in 54.73 seconds after changes to payoff evaluation and regret matching. JESolver Free 1085 took 11.66–12.16 seconds with AVX2. Measurements on the target Mac and Pixel are open. [Matched benchmarks](research/benchmarks.md) · [Runtime comparison](research/jesolver-runtime.md)
 
 ## Research
 
+- [JESolver binary and runtime comparison](research/jesolver-runtime.md)
 - [Solver design for speed, nodelocks, explanations, and teaching](research/solver-design.md)
 - [Algorithms and solver implementations](research/landscape.md)
 - [Work budget and research directions](research/feasibility.md)

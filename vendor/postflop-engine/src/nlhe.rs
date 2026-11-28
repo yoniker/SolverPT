@@ -155,6 +155,8 @@ struct BoardData {
     hands: [Vec<Hand>; 2],
     /// The canonical 1326-combo index of each entry of `hands`.
     indices: [Vec<u32>; 2],
+    /// Opposite slot of an identical combo, or `u16::MAX` when absent.
+    matching: [Vec<u16>; 2],
     /// Showdown rankings, present only on a complete 5-card board.
     ranks: [Option<SortedRanks>; 2],
 }
@@ -162,6 +164,27 @@ struct BoardData {
 /// `parent_of_child` for one dealt card, per player. Empty when the card is dead.
 #[derive(Debug, Default, Clone)]
 struct CardMap([Vec<u32>; 2]);
+
+fn matching_slots(indices: &[Vec<u32>; 2]) -> [Vec<u16>; 2] {
+    let [left, right] = indices;
+    let mut forward = vec![u16::MAX; left.len()];
+    let mut reverse = vec![u16::MAX; right.len()];
+    let (mut i, mut j) = (0, 0);
+    while i < left.len() && j < right.len() {
+        match left[i].cmp(&right[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                // Both lists are unique subsequences of the 1,326 poker combos.
+                forward[i] = j as u16;
+                reverse[j] = i as u16;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    [forward, reverse]
+}
 
 #[derive(Debug)]
 struct ChanceData {
@@ -439,6 +462,7 @@ impl NlheGame {
                 BoardData {
                     board: cards_on_board,
                     hands,
+                    matching: matching_slots(&indices),
                     indices,
                     ranks,
                 }
@@ -475,10 +499,11 @@ impl NlheGame {
         // correction: the conditional deal weights above give every pair exactly one
         // unit of chance mass, whatever the board length.
         let mut compat = vec![0.0f32; root_hands[0].len()];
-        terminal::fold_ev(
+        terminal::fold_ev_mapped(
             &root_hands[0],
             &root_hands[1],
             &root_weights[1],
+            &boards[0].matching[0],
             1.0,
             &mut compat,
         );
@@ -679,7 +704,7 @@ impl NlheGame {
         let b = &self.boards[self.node_board[node as usize] as usize];
         let (h, o) = (hero as usize, 1 - hero as usize);
         let mut out = vec![0.0f32; b.hands[h].len()];
-        terminal::fold_ev(&b.hands[h], &b.hands[o], opp_reach, 1.0, &mut out);
+        terminal::fold_ev_mapped(&b.hands[h], &b.hands[o], opp_reach, &b.matching[h], 1.0, &mut out);
         out
     }
 
@@ -780,7 +805,9 @@ impl Game for NlheGame {
             if t.chop[h] == 0.0 {
                 out.fill(0.0);
             } else {
-                terminal::fold_ev(&b.hands[h], &b.hands[o], opp_reach, t.chop[h], out);
+                terminal::fold_ev_mapped(
+                    &b.hands[h], &b.hands[o], opp_reach, &b.matching[h], t.chop[h], out,
+                );
             }
             self.runouts[t.runout as usize].add_value(h, opp_reach, out, (t.win[h] - t.lose[h]) * 0.5);
             return;
@@ -789,14 +816,17 @@ impl Game for NlheGame {
             Some(f) => {
                 // The folder is awarded nothing; the other player takes the pot.
                 let payoff = if f == hero { t.lose[h] } else { t.win[h] };
-                terminal::fold_ev(&b.hands[h], &b.hands[o], opp_reach, payoff, out);
+                terminal::fold_ev_mapped(
+                    &b.hands[h], &b.hands[o], opp_reach, &b.matching[h], payoff, out,
+                );
             }
-            None => terminal::showdown_ev_ranked(
+            None => terminal::showdown_ev_mapped(
                 &b.hands[h],
                 b.ranks[h].as_ref().expect("showdown on a 5-card board"),
                 &b.hands[o],
                 b.ranks[o].as_ref().expect("showdown on a 5-card board"),
                 opp_reach,
+                &b.matching[h],
                 t.win[h],
                 t.lose[h],
                 t.chop[h],
