@@ -1,0 +1,8 @@
+suit_reuse,asymmetric_range,turn,locked,ac_kc_jam,ad_kd_jam,error
+0,0,9c,1,1.0,0.0,
+0,0,9d,0,0.333333343267,0.333333343267,
+0,1,9c,1,1.0,0.0,
+0,1,9d,0,0.333333343267,0.333333343267,
+1,0,9c,1,1.0,0.0,
+1,0,9d,1,0.0,1.0,
+1,1,,,,,"ERROR: build_tree inconsistent range: OOP P(Kc Ac) == 0.5, P(Kd Ad) == 1, use 'set_isomorphism 0 0' if intended"
