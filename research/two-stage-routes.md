@@ -51,6 +51,41 @@ Four runs each checked 32 equilibrium and 32 deliberately mixed profiles at thre
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 -B proto/signal_routes.py audit-bench --queries 32
 ```
 
+## Reuse across prior edits
+
+Fix the second player's policy at a verified solution. Each route-and-label option in the first player's support maximizes its type's payoff. Choose one such option per type as the base and let the other supported options have realization masses $x_{ik}$. The base receives the remaining setup weight. Each option already honors the route and label locks, so nonnegative masses and a nonnegative remainder imply feasibility.
+
+Make the nonbase masses affine in the prior tick. When both players' choices are held fixed, the second player's payoff slope vector is the sum of the base options' weighted slopes and the nonbase masses times their slope differences. Set its derivative to zero for free interior second-player probabilities. The implementation first tries keeping tight boundary slopes zero as well. Intersect the resulting mass bounds and gradient signs as exact affine inequalities. If the selected support cannot extend, the anchor is still an exact solution at its own prior. [estimate+math]
+
+A hit reconstructs the first player's joint flows from their affine rates and the current setup weights. Those flows can change the earlier public route choices. Each remains a mixture of maximizing options for the fixed second-player policy. The signs of the affine payoff gradients certify its best responses at both routes. The proof is for a fixed game and a fixed set of locks. Edits to a route, final label, or response lock create a fresh game and cache. [estimate+math]
+
+The standalone check audited 403 certified profiles, of which 271 changed the first player's route probabilities relative to the cached anchor. It also changed each kind of lock, checked that the old strategy violated it, then re-solved and audited the new game. [measured@AMD EPYC 9V74, 1 vCPU]
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_routes_online.py check
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_routes_online.py query --signals 2 --types 3 --lock-route 0 1/3 --lock-label 0 0 1/4 --lock-response 1 1 3/8 --prior 2048 --prior 2049
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 -B proto/signal_routes_online.py bench --trials 3 --queries 32
+```
+
+The query example locks type 0's route-1 probability to $1/3$, its label-1 probability on route 0 to $1/4$, and the second player's label-1 probability on route 1 at signal 1 to $3/8$. Types 0 through $S-1$ belong to setup 0. The displayed flow order is route 0 label 0, route 0 label 1, route 1 label 0, route 1 label 1. Both priors use one optimizer solve and are covered by ticks 1,978–2,340. [measured@AMD EPYC 9V74, 1 vCPU]
+
+### Two-stage edit measurements
+
+Each row shows the median of three seeded traces of 32 queries for one mode. Near traces stay within 64 ticks of the center. Sweep traces cover the grid in order. Both paths include an exact integer audit on every query. Timing includes model construction and starts inside an already loaded Python process. Each displayed strategy also passed the fractional full-game audit and matched the direct value, for 768 verified queries, 385 with a changed first-player route probability relative to their anchor. Raw data are in [two-stage-online.csv](two-stage-online.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Signals per route | Types per setup | Locks | Edits | Direct total, ms | Cached total, ms | Cached solves out of 32 |
+|---:|---:|---|---|---:|---:|---:|
+| 2 | 16 | Free | Near | 148.60 | 33.38 | 3 |
+| 4 | 16 | Mixed | Near | 161.55 | 27.06 | 2 |
+| 8 | 16 | Mixed | Near | 332.07 | 71.92 | 3 |
+| 8 | 16 | Mixed | Sweep | 322.35 | 410.91 | 30 |
+| 8 | 32 | Free | Near | 517.05 | 216.68 | 9 |
+| 8 | 32 | Free | Sweep | 548.45 | 763.85 | 31 |
+
+For the locked eight-signal, 16-type near traces, the median first result was 15.08 ms and the median cache hit took 0.76 ms, including audit. Wider sweeps often needed a new solve and paid extra certification work. The cached method is a candidate for repeated nearby prior edits with the same locks. [measured@AMD EPYC 9V74, 1 vCPU]
+
 ## Pick up here
 
-Test on-demand reuse by moving probability mass between equally good full route-and-label options. Verify the new route flows with the whole-game audit at every reported query.
+The current game has one public choice by the first player followed by simultaneous decisions. Add a small game where the second player can also change an earlier public choice. Build an independent full-game best response for it first. In particular, let each player's best response change which continuation is reached. Keep the signaling counterexample as a regression case.
+
+The current proof and measurements cover a single offline mode on one cloud CPU. Extrapolation to richer trees, repeated lock edits, and target-device performance remains open.
