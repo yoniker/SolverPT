@@ -25,6 +25,31 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_relay.py solve 
 
 Decision names count from zero. `route.TYPE` is player A's early decision, `response.TYPE.ROUTE` is player B's early decision, and `label.TYPE.ROUTE.RESPONSE` is either player's final decision. The prior controls the chance table independently of those locks.
 
+## Reuse after changing an early lock
+
+An early lock at a first own decision gives $x_{I,1}=\lambda$, so only one entry of $e$ changes. Hold $y,v$ fixed at an exact solution and choose affine changes to $x,u$. Require $Ex(\lambda)=e(\lambda)$ and maintain $F^\top u=A^\top x$ on the positive support of $y$. Only sequences with zero upper slack can enter the support of $x$. The search tries the positive support first and can then admit zero-slack sequences. Find the rates by exact elimination and intersect the affine inequalities for nonnegative masses and lower slacks. If the search cannot extend, one exact anchor still covers its own probability.
+
+For any retained probability the positive entries of $x$ satisfy $E^\top v=Ay$ on their support. The two prices therefore have the same objective as $x^\top A y$. Both remain feasible, proving equilibrium. Swapping players and negating the payoff lets the same implementation edit the other player's early response. Each returned profile is also independently audited. Other locks, the chance table, and the payoff data stay fixed throughout one cache. [estimate+math]
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_relay_locks.py check
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_relay_locks.py query --types 2 --early-lock b response.0.0 --lock a label.0.0.0 1/3 --prob 1/2 --prob 127/255
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 -B proto/signal_relay_locks.py bench --trials 3 --queries 24
+```
+
+The check compares 347 profiles with fresh forward solves, including 267 at probabilities different from their anchors. The example serves both rational lock values using one optimizer solve. The benchmark compares 864 queries with zero exact exploitability and equal exact value on both paths. Near edits stay within 64 ticks of $1/2$ on a grid of 4,096 ticks. Sweeps span $[0,1]$. Times are medians of three 24-query traces on one CPU. Both methods reuse their LP structure, and the timed cached path includes the full audit. Raw measurements are in [relay-root-locks.csv](relay-root-locks.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Types per player | Changed lock | Trace | Direct, ms | Cached, ms | Solves out of 24 |
+|---:|---|---|---:|---:|---:|
+| 4 | First player | Near | 136.06 | 16.89 | 1 |
+| 4 | Second player | Near | 159.00 | 17.85 | 1 |
+| 8 | First player | Near | 412.16 | 68.83 | 2 |
+| 8 | First player | Sweep | 378.16 | 396.10 | 15 |
+| 8 | Second player | Near | 406.81 | 46.90 | 1 |
+| 8 | Second player | Sweep | 403.13 | 331.47 | 13 |
+
+For the eight-type near traces, cached first results took about 29 ms and verified hits about 0.7 ms at the median. Wide sweeps can pay for extra certificates with too little reuse, as the first-player sweep shows. [measured@AMD EPYC 9V74, 1 vCPU]
+
 ## Pick up here
 
-Vary one lock at a decision with no earlier own action. The lock equation is $x_{I,1}=\lambda$, so only a right-hand side changes. Use the exact supported solution and price vectors to find an affine range of feasible strategies around the solved lock. Test both players and audit every reused profile across the whole game.
+A later lock gives $x_{I,1}-\lambda x_{p(I)}=0$. That changes one matrix coefficient, so the early-lock proof cannot be applied as written. Try a rank-one exact continuation of the active equalities on both sides and measure whether the resulting certificates are worth their setup cost.

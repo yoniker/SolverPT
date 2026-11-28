@@ -3,6 +3,7 @@
 ## Current result
 
 - [Signal Relay](research/sequence-form-relay.md) gives both players early public choices. Its sequence-form reference verified 144 exact equilibria. A counterexample has zero exploitability when early choices are fixed and a two-point gain for each player when they can change those choices.
+- The early-lock cache in `proto/signal_relay_locks.py` edits either player's first own decision. It passed all 864 timed queries. At eight types, 24 nearby second-player lock edits took 46.90 ms with reuse and 406.81 ms with direct solves. Wide sweeps varied. [Proof and measurements](research/sequence-form-relay.md#reuse-after-changing-an-early-lock)
 
 Signal Routes is an offline game played for fictional points. The first player chooses a public route using private information, then both choose labels. Start with [two-stage-routes.md](research/two-stage-routes.md) for the game, exact proof, commands, and raw data.
 
@@ -13,6 +14,6 @@ Signal Routes is an offline game played for fictional points. The first player c
 
 ## Pick up here
 
-- Test certified reuse while changing a root lock for either player in Signal Relay. Keep the independent full-game audit as a control.
+- Test rank-one changes to the active equalities for a conditional lock with a variable predecessor mass. Keep the independent full-game audit as a control.
 - Accuracy is mean exact best-response gain under the declared locks. Current measurements cover a single offline mode with one early public action. Worst-case reconstruction, repeated lock-edit timing, and target hardware remain open.
 - Push each validated milestone to `main` in `yoniker/SolverPT`.
