@@ -3,7 +3,9 @@
 import argparse
 from dataclasses import dataclass
 from fractions import Fraction
+from math import lcm
 from random import Random
+from time import perf_counter_ns
 
 import numpy as np
 from scipy.optimize import linprog
@@ -134,23 +136,27 @@ class Audit:
         return (self.first_gain + self.second_gain) / 2
 
 
-def audit(mode: Mode, prior: int, profile: Profile) -> Audit:
-    """Evaluate both allowed pure best responses using the displayed probabilities."""
-    weights = prior_weights(prior)
+def validate_profile(mode: Mode, profile: Profile):
     if len(profile.first) != 2 * mode.per_setup or len(profile.second) != len(mode.second_locks):
         raise CertificateError("invalid profile shape")
     if any(not isinstance(p, (int, Fraction)) or not ZERO <= p <= ONE for p in (*profile.first, *profile.second)):
         raise CertificateError("profile probabilities must be rationals between zero and one")
     if any(lock is not None and lock != p for lock, p in zip(mode.second_locks, profile.second)):
         raise CertificateError("second-player lock violation")
+    if any(row.lock is not None and row.lock != p for row, p in zip(mode.rows, profile.first)):
+        raise CertificateError("first-player lock violation")
+
+
+def audit(mode: Mode, prior: int, profile: Profile) -> Audit:
+    """Evaluate both allowed pure best responses using the displayed probabilities."""
+    weights = prior_weights(prior)
+    validate_profile(mode, profile)
 
     # Accumulate the played affine payoff and the maximizing player's raw best response.
     constant = ZERO
     gradient = [ZERO] * len(profile.second)
     maxima = [ZERO, ZERO]
     for index, (row, mix) in enumerate(zip(mode.rows, profile.first, strict=True)):
-        if row.lock is not None and row.lock != mix:
-            raise CertificateError("first-player lock violation")
         group = index // mode.per_setup
         w = weights[group]
         first, second = row.labels
@@ -176,6 +182,48 @@ def audit(mode: Mode, prior: int, profile: Profile) -> Audit:
         (best_first - shown) / scale,
         (shown - best_second) / scale,
         tuple(value / mode.per_setup for value in maxima),
+    )
+
+
+def common_denominator(probabilities: tuple[Fraction, ...]) -> tuple[int, tuple[int, ...]]:
+    scale = lcm(*(value.denominator for value in probabilities))
+    return scale, tuple(value.numerator * (scale // value.denominator) for value in probabilities)
+
+
+def audit_integers(mode: Mode, prior: int, profile: Profile) -> Audit:
+    """Calculate the same exact gaps using shared denominators and integer sums."""
+    weights = prior_weights(prior)
+    validate_profile(mode, profile)
+    first_scale, first = common_denominator(profile.first)
+    second_scale, second = common_denominator(profile.second)
+    actual = 0
+    maxima = [0, 0]
+    gradient = [0] * len(second)
+    for index, (row, mix) in enumerate(zip(mode.rows, first, strict=True)):
+        group = index // mode.per_setup
+        weight = weights[group]
+        a, b = row.labels
+        value_a = a.offset * second_scale
+        value_b = b.offset * second_scale
+        a_mass = first_scale - mix
+        for j, (x, y, probability) in enumerate(zip(a.slopes, b.slopes, second, strict=True)):
+            value_a += x * probability
+            value_b += y * probability
+            gradient[j] += weight * (x * a_mass + y * mix)
+        played = a_mass * value_a + mix * value_b
+        actual += weight * played
+        maxima[group] += first_scale * max(value_a, value_b) if row.lock is None else played
+    first_gain = sum(weight * value for weight, value in zip(weights, maxima)) - actual
+    second_gain = sum(
+        slope * (probability if slope >= 0 else probability - second_scale)
+        for slope, probability, lock in zip(gradient, second, mode.second_locks)
+        if lock is None
+    )
+    payoff_scale = first_scale * second_scale * mode.per_setup
+    return Audit(
+        Fraction(first_gain, payoff_scale * PRIOR_TICKS),
+        Fraction(second_gain, payoff_scale * PRIOR_TICKS),
+        tuple(Fraction(value, payoff_scale) for value in maxima),
     )
 
 
@@ -222,7 +270,7 @@ class Equilibrium:
 class Oracle:
     """Use HiGHS to propose strategies. Accept them only after an exact audit."""
 
-    def __init__(self, mode: Mode):
+    def __init__(self, mode: Mode, auditor=audit):
         self.mode = mode
         self.rows = mode.rows
         self.deltas = tuple(row.labels[1] - row.labels[0] for row in self.rows)
@@ -260,6 +308,7 @@ class Oracle:
             (0, 1) if lock is None else (float(lock), float(lock)) for lock in mode.second_locks
         ] + [(None, None)] * len(self.free)
         self.attempts = 0
+        self.auditor = auditor
 
     def _second(self, result, tolerance: float) -> tuple[Fraction, ...]:
         proposal = result.x[: self.signals]
@@ -345,7 +394,7 @@ class Oracle:
                     raise CertificateError(result.message)
                 q = self._second(result, tolerance)
                 profile = Profile(self._first(result, prior, q, tolerance), q)
-                verified = audit(self.mode, prior, profile)
+                verified = self.auditor(self.mode, prior, profile)
                 if verified.first_gain != 0 or verified.second_gain != 0:
                     raise CertificateError(
                         f"nonzero exact deviation gains {verified.first_gain}, {verified.second_gain}"
@@ -368,6 +417,9 @@ def check_oracle() -> tuple[int, int]:
     high = audit(game, PRIOR_TICKS // 2, Profile((ONE,) * 4, (ZERO, ZERO)))
     if (low.first_gain, low.second_gain, high.first_gain, high.second_gain) != (10, 0, 0, 10):
         raise AssertionError("known nonzero deviations failed")
+    for trial, expected in ((ZERO, low), (ONE, high)):
+        if audit_integers(game, PRIOR_TICKS // 2, Profile((trial,) * 4, (ZERO, ZERO))) != expected:
+            raise AssertionError("integer audit missed known deviations")
     oracle = Oracle(game)
     optimum = oracle.solve(PRIOR_TICKS // 2)
     if optimum.profile.second != (Fraction(1, 2), Fraction(1, 2)) or optimum.value_at(optimum.prior) != 5:
@@ -378,27 +430,67 @@ def check_oracle() -> tuple[int, int]:
             for locked in (False, True):
                 oracle = Oracle(make_mode(signals, 12, 29 + signals, shape, locked))
                 for prior in (0, 1, 117, 2048, 4095, 4096):
-                    oracle.solve(prior)
+                    solved = oracle.solve(prior)
+                    exact = audit_integers(oracle.mode, prior, solved.profile)
+                    if exact.first_gain or exact.second_gain or exact.setup_values != solved.setup_values:
+                        raise AssertionError("different integer audit result at a certified equilibrium")
                     count += 1
                 attempts += oracle.attempts
     return count, attempts
 
 
+def audit_benchmark(queries: int):
+    print("signals,types_per_setup,kind,queries,fraction_us,integer_us,nonzero_profiles", flush=True)
+    for signals, per_setup in ((2, 16), (8, 16), (16, 16), (16, 64)):
+        mode = make_mode(signals, per_setup, 141 + signals, "near-parallel", True)
+        rng = Random(9234)
+        priors = [rng.randrange(PRIOR_TICKS + 1) for _ in range(queries)]
+        oracle = Oracle(mode, auditor=audit_integers)
+        certified = [oracle.solve(prior).profile for prior in priors]
+        mixed = [
+            Profile(
+                tuple(row.lock if row.lock is not None else Fraction(rng.randrange(67), 67) for row in mode.rows),
+                tuple(lock if lock is not None else Fraction(rng.randrange(89), 89) for lock in mode.second_locks),
+            )
+            for _ in priors
+        ]
+        for kind, profiles in (("equilibrium", certified), ("mixed", mixed)):
+            samples = list(zip(priors, profiles))
+            started = perf_counter_ns()
+            expected = [audit(mode, prior, profile) for prior, profile in samples]
+            fraction_done = perf_counter_ns()
+            actual = [audit_integers(mode, prior, profile) for prior, profile in samples]
+            integer_done = perf_counter_ns()
+            if actual != expected:
+                raise AssertionError("the two audit implementations disagree")
+            print(
+                f"{signals},{per_setup},{kind},{len(samples)},"
+                f"{(fraction_done-started)/(1000*len(samples)):.6f},"
+                f"{(integer_done-fraction_done)/(1000*len(samples)):.6f},"
+                f"{sum(1 for result in actual if result.exploitability)}",
+                flush=True,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("solve", "check"))
+    parser.add_argument("command", choices=("solve", "check", "audit-bench"))
     parser.add_argument("--signals", type=int, default=4)
     parser.add_argument("--types", type=int, default=12, help="types per setup")
     parser.add_argument("--seed", type=int, default=29)
     parser.add_argument("--prior", type=int, default=2048, help="root probability in ticks out of 4096")
     parser.add_argument("--shape", choices=SHAPES, default="clustered")
     parser.add_argument("--locked", action="store_true")
+    parser.add_argument("--queries", type=int, default=32)
     args = parser.parse_args()
-    if args.signals < 1 or args.types < 1:
-        parser.error("signals and types must be positive")
+    if min(args.signals, args.types, args.queries) < 1:
+        parser.error("signals, types and queries must be positive")
     if args.command == "check":
         count, attempts = check_oracle()
         print(f"Certified {count} equilibria in {attempts} optimizer attempts and checked two nonzero gains.")
+        return
+    if args.command == "audit-bench":
+        audit_benchmark(args.queries)
         return
     oracle = Oracle(make_mode(args.signals, args.types, args.seed, args.shape, args.locked))
     equilibrium = oracle.solve(args.prior)

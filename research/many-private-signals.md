@@ -49,6 +49,23 @@ One pinned Linux x86-64 EPYC 9V74 vCPU. Each row aggregates three seeded single-
 
 The largest observed crossing build was 1,936 ms for one synthetic mode. For 16 clustered signals the median crossing schedule had 38 intervals. Lookup took 2.40 µs, materializing both policies took another 74.5 µs, and the independent full audit took another 3.77 ms. These measurements show an amortization benefit across repeated edits. A single prior is cheaper to solve directly. The raw data are in [many-signal-schedule.csv](many-signal-schedule.csv). [measured@AMD EPYC 9V74, 1 vCPU]
 
+## Faster exact audit
+
+Take one common denominator $D_A$ for the first player's probabilities and another $D_B$ for the second player's. With these scales each type's displayed payoff and best response can be accumulated with integer products and sums. The second player's gain on an unlocked coordinate is $g_jQ_j$ for a nonnegative gradient numerator $g_j$ or $g_j(Q_j-D_B)$ for a negative one, where $Q_j$ is the displayed probability numerator. Divide the summed gains by $4096 S D_A D_B$. The two audits agree exactly for rational profiles. Integer cost depends on the bit lengths of the common denominators. [estimate+math]
+
+Four runs used 64 queries per workload and included equilibrium profiles and deliberately chosen mixed profiles with locks. Both audits agreed on all 2,048 profiles, including 1,024 nonzero gaps. Each table entry is the median of four batch averages in microseconds. Raw data are in [many-signal-audit.csv](many-signal-audit.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Signals | Types per setup | Profiles | Fraction audit, µs | Integer audit, µs |
+|---:|---:|---|---:|---:|
+| 2 | 16 | Equilibrium | 722 | 75 |
+| 8 | 16 | Equilibrium | 1,789 | 118 |
+| 16 | 16 | Equilibrium | 3,164 | 171 |
+| 16 | 64 | Mixed | 13,316 | 640 |
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 proto/signal_switch_oracle.py audit-bench --queries 64
+```
+
 ## Next experiment
 
 Test whether a single certified solution can produce a reusable prior interval. Hold its pure labels fixed, vary the tied labels' realization masses affinely, and intersect the resulting feasibility inequalities. This offers a way to solve the requested prior first and cache only the intervals users visit.
