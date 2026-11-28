@@ -14,6 +14,14 @@ HiGHS proposes $q$ and supplies dual values for the free-type label inequalities
 
 The independent audit computes the shown payoff, maximizes at each free first-player type, and minimizes the shown affine payoff at every free second-player coordinate. Locked choices stay fixed in both deviations. All comparisons and gains in the audit use rational arithmetic. Two zero gains prove equilibrium for the displayed strategies. The optimizer is a proposal mechanism. A failed certificate triggers one retry with the interior-point method, and a second failure is reported as an error. The method's ability to reconstruct a solution on arbitrary ill-conditioned inputs remains an empirical question. [SciPy HiGHS interior-point documentation](https://docs.scipy.org/doc/scipy/reference/optimize.linprog-highs-ipm.html)
 
+## Prepare intervals without enumerating vertices
+
+For a fixed second-player policy $q$, the maximum payoff of the first player is $\ell_q(p)=(1-p)F_0(q)+pF_1(q)$. The game value is the lower envelope $V(p)=\min_q\ell_q(p)$. At two solved endpoints, each minimizing policy supplies an affine upper bound on $V$. If one policy is optimal at both endpoints, concavity of $V$ gives equality throughout the interval.
+
+When the endpoint policies differ, choose an interior grid tick near the intersection of their upper bounds and solve there. Split into two intervals and repeat. If the new value equals an existing bound, use that existing minimizing policy at the new endpoint. If two endpoints are adjacent, their two exact solutions cover the remaining ticks. Every branch shrinks its interval, and each tick needs at most one optimizer solve. Midpoint search uses the same certificate with a different choice of interior tick. Searching at weighted-sum intersections has established prior art. [Aneja and Nair, 1979](https://doi.org/10.1287/mnsc.25.1.73)
+
+The compiled interval certifies both players. At an endpoint any maximizing equilibrium policy pairs with any minimizing equilibrium policy. For an interval where $q$ is optimal throughout, interpolate the two certified first-player policies in **realization mass**. A row in setup $z$ has mass $w_z(p)\alpha_i(p)$ for label 1, where $w_z$ is the setup weight and $\alpha_i$ is the behavior probability. Both the mass bounds and the locked-mix equalities are linear in $p$. Support remains on best first-player labels against the fixed $q$. The second player's gradient conditions are linear in these masses and stay feasible under interpolation. This proves zero exploitability at any tick in a certified interval. The lookup can return that certificate immediately or materialize all probabilities for the independent audit. [estimate+math]
+
 ## Run
 
 The environment used Python 3.12.14, NumPy 2.3.5 and SciPy 1.17.0. The checks cover 253 certified equilibria in 253 optimizer attempts, plus two deliberately poor policies with known nonzero gains. They use 1–16 signals, endpoint priors, mixed locks, nearly parallel payoff hyperplanes, and coincident ties. [measured@AMD EPYC 9V74, 1 vCPU]
@@ -21,8 +29,26 @@ The environment used Python 3.12.14, NumPy 2.3.5 and SciPy 1.17.0. The checks co
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 proto/signal_switch_oracle.py check
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 proto/signal_switch_oracle.py solve --signals 16 --types 32 --locked --shape near-parallel --prior 3751
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 proto/signal_switch_intervals.py check
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 proto/signal_switch_intervals.py query --signals 8 --prior 2021 --locked
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 proto/signal_switch_intervals.py bench --trials 3 --queries 32
 ```
+
+## Prepared schedule measurements
+
+One pinned Linux x86-64 EPYC 9V74 vCPU. Each row aggregates three seeded single-mode games with 16 types per setup. Method order alternates. The direct baseline reuses its LP matrix and solves one listed prior at a time. Preparation includes the optimizer setup and all exact certificates. The prepared-profile check audited 4,427 profiles, including all 4,097 ticks of a constant fixture. The benchmark audited 576 queries per preparation method and checked their values against fresh solves. The two preparation methods took 5,070 optimizer calls total, with no retries observed. [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Signals | Payoff family | Direct query, ms | Crossing calls | Midpoint calls | Crossing build, ms | Midpoint build, ms |
+|---:|---|---:|---:|---:|---:|---:|
+| 2 | Clustered | 2.95 | 37 | 105 | 112 | 318 |
+| 4 | Clustered | 3.82 | 79 | 194 | 307 | 727 |
+| 8 | Clustered | 5.75 | 99 | 228 | 609 | 1,403 |
+| 16 | Clustered | 13.61 | 110 | 252 | 1,527 | 3,733 |
+| 8 | Nearly parallel with locks | 5.26 | 83 | 198 | 438 | 1,070 |
+| 16 | Coincident with locks | 12.75 | 91 | 227 | 1,239 | 2,921 |
+
+The largest observed crossing build was 1,936 ms for one synthetic mode. For 16 clustered signals the median crossing schedule had 38 intervals. Lookup took 2.40 µs, materializing both policies took another 74.5 µs, and the independent full audit took another 3.77 ms. These measurements show an amortization benefit across repeated edits. A single prior is cheaper to solve directly. The raw data are in [many-signal-schedule.csv](many-signal-schedule.csv). [measured@AMD EPYC 9V74, 1 vCPU]
 
 ## Next experiment
 
-For any fixed $q$, its worst-case payoff is affine in the prior. Use the crossing of two such lines to decide where the exact reference must solve next. Certify a whole interval whenever one minimizing strategy is optimal at both endpoints. Compare intersection queries with midpoint queries, and compare the resulting preparation cost with solving a single prior directly. Weighted-sum intersection search has established prior art. [Aneja and Nair, 1979](https://doi.org/10.1287/mnsc.25.1.73)
+Test whether a single certified solution can produce a reusable prior interval. Hold its pure labels fixed, vary the tied labels' realization masses affinely, and intersect the resulting feasibility inequalities. This offers a way to solve the requested prior first and cache only the intervals users visit.
