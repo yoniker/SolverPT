@@ -6,6 +6,8 @@ from fractions import Fraction
 from itertools import product
 from math import gcd
 from random import Random
+from sys import platform, stderr
+from time import perf_counter_ns
 
 import numpy as np
 from scipy.optimize import linprog
@@ -193,16 +195,26 @@ def matrix(rows, width):
     return csr_matrix((values, (row_indices, columns)), shape=(len(rows), width), dtype=float)
 
 
+def normalized_matrix(rows, width):
+    scales = tuple(max(abs(value) for value in row.values()) for row in rows)
+    return matrix(
+        tuple({index: coefficient / scale for index, coefficient in row.items()}
+              for row, scale in zip(rows, scales, strict=True)),
+        width,
+    ), scales
+
+
 @dataclass(frozen=True, slots=True)
 class FlowSystem:
     rows: tuple[dict[int, int], ...]
     columns: tuple[dict[int, int], ...]
     rhs: tuple[Fraction, ...]
     root_locks: dict[str, int]
+    conditional_locks: dict[str, int]
 
 
 def flow_system(tree: Tree):
-    rows, rhs, roots = [], [], {}
+    rows, rhs, roots, conditional = [], [], {}, {}
     columns = [dict() for _ in range(tree.size)]
     for decision in tree.decisions:
         a, b = decision.actions
@@ -218,13 +230,14 @@ def flow_system(tree: Tree):
                 rows.append({b: 1})
                 rhs.append(decision.lock)
             else:
+                conditional[decision.name] = len(rows)
                 rows.append({b: decision.lock.denominator, parent: -decision.lock.numerator})
                 rhs.append(ZERO)
     for index, row in enumerate(rows):
         for seq, entry in row.items():
             if entry:
                 columns[seq][index] = entry
-    return FlowSystem(tuple(rows), tuple(columns), tuple(rhs), roots)
+    return FlowSystem(tuple(rows), tuple(columns), tuple(rhs), roots, conditional)
 
 
 def exact_system(equations, proposal):
@@ -309,11 +322,15 @@ class Oracle:
                 total = self.by_left[i].get(j, 0) + coeff
                 self.by_left[i][j] = self.by_right[j][i] = total
         payoff = matrix(self.by_left, right.size) / self.scale
-        self.inequalities = hstack([payoff, -matrix(self.left.rows, left.size).T], format="csr")
+        left_matrix, self.left_scales = normalized_matrix(self.left.rows, left.size)
+        right_matrix, self.right_scales = normalized_matrix(self.right.rows, right.size)
+        self.inequalities = hstack([payoff, -left_matrix.T], format="csr")
         self.equalities = hstack([
-            matrix(self.right.rows, right.size),
+            right_matrix,
             csr_matrix((len(self.right.rows), len(self.left.rows))),
         ], format="csr")
+        self.numeric_right_rhs = [float(value / scale) for value, scale in
+                                  zip(self.right.rhs, self.right_scales, strict=True)]
         self.bounds = [(0, None)] * right.size + [(None, None)] * len(self.left.rows)
         self.zeros = np.zeros(left.size)
         self.attempts = 0
@@ -331,13 +348,14 @@ class Oracle:
             left_rhs[self.left.root_locks[name]] = probability
             edit = ("b" if self.reverse else "a", name, probability)
         right_size = len(self.by_right)
-        objective = [0] * right_size + [float(value) for value in left_rhs]
+        objective = [0] * right_size + [float(value / scale) for value, scale in
+                                      zip(left_rhs, self.left_scales, strict=True)]
         last = None
         for method, tolerance in (("highs-ds", 2e-8), ("highs-ipm", 2e-9)):
             self.attempts += 1
             result = linprog(
                 objective, A_ub=self.inequalities, b_ub=self.zeros, A_eq=self.equalities,
-                b_eq=[float(value) for value in self.right.rhs], bounds=self.bounds, method=method,
+                b_eq=self.numeric_right_rhs, bounds=self.bounds, method=method,
                 options={"primal_feasibility_tolerance": 1e-9, "dual_feasibility_tolerance": 1e-9},
             )
             try:
@@ -345,13 +363,17 @@ class Oracle:
                     raise CertificateError(result.message)
                 left_proposal = -result.ineqlin.marginals
                 right_proposal = result.x[:right_size]
+                upper_proposal = [float(value) * (self.scale / scale) for value, scale in
+                                  zip(result.x[right_size:], self.left_scales, strict=True)]
+                lower_proposal = [float(value) * (self.scale / scale) for value, scale in
+                                  zip(result.eqlin.marginals, self.right_scales, strict=True)]
                 right, upper = exact_side(
                     self.right, self.right.rhs, self.left, self.by_left, right_proposal,
-                    result.x[right_size:] * self.scale, left_proposal, tolerance, self.scale,
+                    upper_proposal, left_proposal, tolerance, self.scale,
                 )
                 left, lower = exact_side(
                     self.left, left_rhs, self.right, self.by_right, left_proposal,
-                    result.eqlin.marginals * self.scale, right_proposal, tolerance, self.scale,
+                    lower_proposal, right_proposal, tolerance, self.scale,
                 )
                 verified = audit(self.game, self.prior, self.profile(left, right), edit)
                 if verified.first_gain or verified.second_gain:
@@ -438,18 +460,56 @@ def apply_locks(game, edits):
     return replace(game, first=game.first.with_locks(a), second=game.second.with_locks(b))
 
 
+def scale_benchmark(sizes, trials, seed, prior, locked):
+    from resource import RUSAGE_SELF, getrusage
+
+    print("types,seed,locked,stored_cells,first_sequences,second_sequences,build_ms,"
+          "solve_and_audit_ms,standalone_audit_ms,peak_rss_kib,certified", flush=True)
+    for size in sizes:
+        for i in range(trials):
+            game = make_game(size, seed + i, locked)
+            start = perf_counter_ns()
+            oracle = Oracle(game, prior)
+            ready = perf_counter_ns()
+            audit_ms = ""
+            certified = 0
+            try:
+                result = oracle.solve()
+                solved = perf_counter_ns()
+                checked = audit(game, prior, oracle.profile(result.left, result.right))
+                audit_ms = (perf_counter_ns() - solved) / 1_000_000
+                if checked != result.verified:
+                    raise AssertionError("scaling audit disagrees with the solved profile")
+                certified = 1
+            except CertificateError as error:
+                solved = perf_counter_ns()
+                print(f"{size} types at seed {seed + i}: {error}", file=stderr)
+            rss = getrusage(RUSAGE_SELF).ru_maxrss // (1024 if platform == "darwin" else 1)
+            row = (
+                size, seed + i, int(locked), len(game.cells), game.first.size, game.second.size,
+                (ready - start) / 1_000_000, (solved - ready) / 1_000_000, audit_ms, rss, certified,
+            )
+            print(",".join(f"{x:.6f}" if isinstance(x, float) else str(x) for x in row), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "solve"))
+    parser.add_argument("command", choices=("check", "solve", "scale"))
     parser.add_argument("--types", default=4, type=int)
     parser.add_argument("--seed", default=19, type=int)
     parser.add_argument("--prior", default=2048, type=int)
     parser.add_argument("--locked", action="store_true")
     parser.add_argument("--lock", nargs=3, action="append", metavar=("PLAYER", "DECISION", "PROB"), default=[])
+    parser.add_argument("--sizes", type=int, nargs="+", default=[8, 16, 32, 64])
+    parser.add_argument("--trials", type=int, default=2)
     args = parser.parse_args()
     try:
         if args.command == "check":
             check()
+        elif args.command == "scale":
+            if min(args.trials, *args.sizes) < 1:
+                parser.error("positive sizes and trials are required")
+            scale_benchmark(args.sizes, args.trials, args.seed, args.prior, args.locked)
         else:
             game = apply_locks(make_game(args.types, args.seed, args.locked), args.lock)
             result = Oracle(game, args.prior).solve()

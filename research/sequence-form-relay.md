@@ -12,7 +12,7 @@ Sequence form stores each action's realization mass. Decision masses sum to the 
 
 Write the feasible sets as $Ex=e,\ x\ge0$ and $Fy=f,\ y\ge0$. The payoff is $x^\top A y$, with chance folded into the terminal score matrix $A$. The two endpoint chance distributions are integer tables of equal total mass. A prior tick out of 4,096 interpolates them. Solve $\min e^\top v$ subject to $Fy=f$, $y\ge0$, and $E^\top v\ge Ay$. The inequality multipliers give $x$. The opposite price vector $u$ obeys $F^\top u\le A^\top x$. [Koller, Megiddo, and von Stengel, 1996](https://ai.stanford.edu/~koller/Papers/Koller%2Bal%3AGEB96.pdf)
 
-HiGHS proposes both flows and price vectors. Recover them with sparse integer elimination on their flow equations and active payoff equalities. Certify feasibility and equality of the two exact price objectives. Independently audit the displayed strategies by reading the original terminal score cells, weighting by chance and the opponent's full realization vector, and propagating exact best responses backward. At a free decision take the maximum or minimum as appropriate. At a locked decision take its prescribed mixture. Add all continuation values that share a predecessor. This includes deviations into branches with zero displayed own reach. Both gains must be exactly zero for the solver to accept a result. Failed reconstruction raises an error after one alternate optimizer attempt. [estimate+math]
+HiGHS proposes both flows and price vectors. Scale numerical constraint rows before optimization and convert their prices back to the original row units. This helps when an exact lock has a very large denominator. Recover both flows and price vectors with sparse integer elimination on their original flow equations and active payoff equalities. Certify feasibility and equality of the two exact price objectives. Independently audit the displayed strategies by reading the original terminal score cells, weighting by chance and the opponent's full realization vector, and propagating exact best responses backward. At a free decision take the maximum or minimum as appropriate. At a locked decision take its prescribed mixture. Add all continuation values that share a predecessor. This includes deviations into branches with zero displayed own reach. Both gains must be exactly zero for the solver to accept a result. Failed reconstruction raises an error after one alternate optimizer attempt. [estimate+math]
 
 ## Run
 
@@ -50,6 +50,41 @@ The check compares 347 profiles with fresh forward solves, including 267 at prob
 
 For the eight-type near traces, cached first results took about 29 ms and verified hits about 0.7 ms at the median. Wide sweeps can pay for extra certificates with too little reuse, as the first-player sweep shows. [measured@AMD EPYC 9V74, 1 vCPU]
 
-## Pick up here
+## Reuse after changing a later lock
 
-A later lock gives $x_{I,1}-\lambda x_{p(I)}=0$. That changes one matrix coefficient, so the early-lock proof cannot be applied as written. Try a rank-one exact continuation of the active equalities on both sides and measure whether the resulting certificates are worth their setup cost.
+A later lock gives $x_{I,1}-\lambda x_{p(I)}=0$. It changes one coefficient in $E$, so it can move both players' realization vectors and both price vectors. Choose supports whose payoff equalities are tight at an exact anchor. For each player, impose its flow equations and the equalities needed on the other player's support. On one side the lock changes one flow equation. On the other side it changes the upper payoff equality for the predecessor sequence if that equality is included.
+
+Each changed system has the form $M(\delta)=M_0+\delta r c^\top$ with $\delta=\lambda-\lambda_0$. Given an exact anchor $z_0$ and any exact solution $s$ of $M_0s=r$, the path
+
+$$
+z(\delta)=z_0-\frac{\delta(c^\top z_0)}{1+\delta(c^\top s)}s
+$$
+
+satisfies the same right-hand side wherever the denominator is nonzero. This follows by substitution, even when the selected equations admit multiple solutions. If the changed coefficient's anchor contribution is zero, the anchor itself satisfies those equalities for every $\lambda$. [estimate+math]
+
+On the interval containing the anchor, require positive denominators, nonnegative realization masses, and both feasible price inequalities. Multiplying by the positive denominators gives affine inequalities for all unchanged constraints. The single changed upper constraint is either an enforced equality or belongs to a constant upper path, so its slack is affine too. The supported equalities make both prices agree with the displayed payoff. Reject a denominator pole even when it is one of the interval bounds. If the chosen support fails to extend, try the zero-slack support or retain the anchor alone. Each displayed strategy also passes the independent whole-game check. [estimate+math]
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_relay_conditional.py check
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B proto/signal_relay_conditional.py query --types 2 --seed 54 --late-lock a label.0.0.0 --prob 1/2 --prob 127/255
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 -B proto/signal_relay_conditional.py bench --trials 3 --queries 16
+```
+
+The check compared 277 whole-game profiles with fresh forward solves, including 203 nonanchor queries and 22 where a denominator changed. The example reuses one solve for both lock values. The test varies one lock at a time with fixed chance and payoffs. [measured@AMD EPYC 9V74, 1 vCPU]
+
+The timing benchmark edited a final decision that had positive reach in a preliminary solve. That selection run was outside the timed traces. The direct path rebuilt the LP for each conditional lock, and the cached path did the same on each miss. Both paths independently audited every displayed strategy. All 384 compared values agreed exactly. Entries below are medians of three 16-query traces. Raw data are in [relay-conditional-locks.csv](relay-conditional-locks.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Types per player | Changed lock | Trace | Direct, ms | Cached, ms | Solves out of 16 |
+|---:|---|---|---:|---:|---:|
+| 4 | First player | Near | 115.54 | 192.90 | 14 |
+| 4 | Second player | Near | 107.36 | 32.14 | 2 |
+| 8 | First player | Near | 290.54 | 69.95 | 1 |
+| 8 | First player | Sweep | 327.69 | 173.29 | 4 |
+| 8 | Second player | Near | 358.07 | 104.01 | 3 |
+| 8 | Second player | Sweep | 309.48 | 406.65 | 8 |
+
+The early-lock CSV was run at commit `577a7c2` using the earlier proposal scaling. The conditional and scale results use numerical row normalization. Exact acceptance is the same for both.
+
+## Cold scaling
+
+Use the same game structure with more private types to measure the reference solver's scaling. [Design assessment and raw timings](design-assessment.md)
