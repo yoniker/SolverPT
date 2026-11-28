@@ -2,6 +2,8 @@
 
 Build a fast, low-memory **heads-up no-limit Texas Hold’em cash-game solver** for postflop spots up to 100 big blinds effective.
 
+The research goal is a new algorithm that materially outperforms established solvers on speed and accuracy on matched workloads.
+
 Given a board, both players’ ranges, the pot, effective stacks, and betting sizes, compute equilibrium strategies across the remaining streets. Let the user fix action probabilities at any decision in the tree and re-solve with those nodelocks in place. Report exploitability as the mean gain available to the two players’ best responses across the full tree, expressed as a percentage of the starting pot.
 
 ## Acceptance targets
@@ -78,4 +80,4 @@ cargo test --locked
 
 The solver uses a vendored MIT-licensed poker engine for range vectors, hand evaluation, discounted regret minimization, and best-response walks. SolverPT adds the spot and session workflow, sizing selection, and full-tree checks after lock edits. [Engine provenance](vendor/postflop-engine/README.md)
 
-The river and turn examples reached 0.1% pot on the cloud CPU. The flop benchmark exceeded the time and accuracy thresholds. Measurements on the target Mac and Pixel are open. [Benchmarks and review of the supplied material](research/holdem-evidence.md)
+The river, turn, and flop examples reached 0.1% pot on the cloud CPU. The flop took 75.59 seconds, above the five-second goal. Measurements on the target Mac and Pixel are open. [Benchmarks and review of the supplied material](research/holdem-evidence.md)

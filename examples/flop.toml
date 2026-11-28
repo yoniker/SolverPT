@@ -9,6 +9,5 @@ bets = [66]
 all_in = true
 
 [solve]
-max_iterations = 250
+max_iterations = 500
 audit_every = 8
-memory = "i16"
