@@ -1013,6 +1013,10 @@ impl<G: Game + Sync> Cfr<'_, G> {
                     },
                 }
                 for a in 0..num_actions {
+                    if locked.is_some_and(|p| p[a * hn..(a + 1) * hn].iter().all(|&v| v == 0.0)) {
+                        self.scratch.zero(evs + a * hn, hn);
+                        continue;
+                    }
                     let save = self.scratch.top;
                     let ch = self.scratch.alloc(hn);
                     for i in 0..hn {
@@ -1086,7 +1090,8 @@ impl<G: Game + Sync> Cfr<'_, G> {
                 let size = self.region(node, num_actions * on);
                 let base = self.scratch.top;
                 let sig = self.scratch.alloc(size);
-                match lock_of(g, node, size) {
+                let locked = lock_of(g, node, size);
+                match locked {
                     // The opponent is locked here: hero's counterfactual values must be
                     // computed against the frozen distribution, not the regret-matched
                     // one. Nothing is written back either way on this branch.
@@ -1118,6 +1123,9 @@ impl<G: Game + Sync> Cfr<'_, G> {
                 }
                 self.scratch.zero(out, hn);
                 for a in 0..num_actions {
+                    if locked.is_some_and(|p| p[a * on..(a + 1) * on].iter().all(|&v| v == 0.0)) {
+                        continue;
+                    }
                     let save = self.scratch.top;
                     let co = self.scratch.alloc(on);
                     let tmp = self.scratch.alloc(hn);

@@ -111,12 +111,24 @@ pub struct ExploitReport {
 
 /// Value to `hero` of best-responding to `profile`, in chips per hand.
 pub fn best_response_value<G: Game, P: StrategyProfile>(game: &G, hero: u8, profile: &P) -> f32 {
-    root_value(game, hero, profile, true)
+    root_value(game, hero, profile, true, None)
+}
+
+/// As [`best_response_value`], also visiting the action values computed along the
+/// walk. Values include a best admissible continuation for the responder and
+/// use counterfactual chip units.
+pub fn best_response_with_action_values<G: Game, P: StrategyProfile>(
+    game: &G,
+    hero: u8,
+    profile: &P,
+    visit: &mut dyn FnMut(u32, &[f32]),
+) -> f32 {
+    root_value(game, hero, profile, true, Some(visit))
 }
 
 /// Value to `hero` when both players follow `profile`, in chips per hand.
 pub fn expected_value<G: Game, P: StrategyProfile>(game: &G, hero: u8, profile: &P) -> f32 {
-    root_value(game, hero, profile, false)
+    root_value(game, hero, profile, false, None)
 }
 
 /// Best-response values for both players plus the exploitability of `profile`.
@@ -181,33 +193,29 @@ pub fn visit_action_values<G: Game, P: StrategyProfile>(
     profile: &P,
     visit: &mut dyn FnMut(u32, &[f32]),
 ) {
-    let root = game.root();
-    let hn = game.combo_count(root, hero);
-    let on = game.combo_count(root, 1 - hero);
-    let mut br = Br { game, profile, scratch: Scratch::new(), maximize: false, observe: Some(visit) };
-    let opp = br.scratch.alloc(on);
-    let out = br.scratch.alloc(hn);
-    br.scratch.buf[opp..opp + on].copy_from_slice(game.root_weights(1 - hero));
-    br.walk(root, hero, opp, on, out, hn);
+    root_value(game, hero, profile, false, Some(visit));
 }
 
-fn root_value<G: Game, P: StrategyProfile>(game: &G, hero: u8, profile: &P, maximize: bool) -> f32 {
+fn root_value<'a, G: Game, P: StrategyProfile>(
+    game: &'a G,
+    hero: u8,
+    profile: &'a P,
+    maximize: bool,
+    observe: Option<&'a mut dyn FnMut(u32, &[f32])>,
+) -> f32 {
     let root = game.root();
     let hn = game.combo_count(root, hero);
-    let mut values = vec![0.0f32; hn];
-    subtree_values(
-        game,
-        root,
-        hero,
-        profile,
-        game.root_weights(1 - hero),
-        maximize,
-        &mut values,
-    );
+    let opp_reach = game.root_weights(1 - hero);
+    let on = opp_reach.len();
+    let mut br = Br { game, profile, scratch: Scratch::new(), maximize, observe };
+    let opp = br.scratch.alloc(on);
+    let out = br.scratch.alloc(hn);
+    br.scratch.buf[opp..opp + on].copy_from_slice(opp_reach);
+    br.walk(root, hero, opp, on, out, hn);
 
     let mut total = 0.0f32;
-    for (i, &wi) in game.root_weights(hero).iter().take(hn).enumerate() {
-        total += wi * values[i];
+    for (i, &wi) in game.root_weights(hero).iter().enumerate() {
+        total += wi * br.scratch.buf[out + i];
     }
     total / game.normalizer()
 }
@@ -278,7 +286,16 @@ impl<G: Game, P: StrategyProfile> Br<'_, G, P> {
                 let size = num_actions * hn;
                 let base = self.scratch.top;
                 let evs = self.scratch.alloc(size);
+                let lock = g.locked_strategy(node);
                 for a in 0..num_actions {
+                    // Preserve all hypothetical EVs for sizing and inspection.
+                    // For a best response, a hard lock can forbid an entire edge.
+                    if (self.maximize || self.observe.is_none())
+                        && lock.is_some_and(|p| p[a * hn..(a + 1) * hn].iter().all(|&v| v == 0.0))
+                    {
+                        self.scratch.zero(evs + a * hn, hn);
+                        continue;
+                    }
                     let save = self.scratch.top;
                     self.walk(g.child(node, a), hero, o_off, on, evs + a * hn, hn);
                     self.scratch.top = save;
@@ -288,7 +305,6 @@ impl<G: Game, P: StrategyProfile> Br<'_, G, P> {
                 }
                 // A locked node is not hero's to choose at, even when best-responding —
                 // see `Game::locked_strategy` for what that makes exploitability mean.
-                let lock = g.locked_strategy(node);
                 if self.maximize && lock.is_none() {
                     for i in 0..hn {
                         let mut best = self.scratch.buf[evs + i];
@@ -327,6 +343,14 @@ impl<G: Game, P: StrategyProfile> Br<'_, G, P> {
                     for i in 0..on {
                         self.scratch.buf[co + i] =
                             self.scratch.buf[o_off + i] * self.scratch.buf[sig + a * on + i];
+                    }
+                    // Zero opponent reach makes every payoff in this subtree zero.
+                    // The responder's own reach never justifies this shortcut.
+                    if (self.maximize || self.observe.is_none())
+                        && self.scratch.buf[co..co + on].iter().all(|&p| p == 0.0)
+                    {
+                        self.scratch.top = save;
+                        continue;
                     }
                     self.walk(g.child(node, a), hero, co, on, tmp, hn);
                     for i in 0..hn {

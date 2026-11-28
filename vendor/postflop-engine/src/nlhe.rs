@@ -139,6 +139,9 @@ use crate::range::Range;
 use crate::terminal::{self, Hand, SortedRanks};
 use crate::tree::{GameTree, Node, NodeKind, Terminal as TreeTerminal, NO_CHILD};
 
+mod runout;
+use runout::RunoutPayoff;
+
 /// Sentinel for "this node has no side-table entry".
 const NONE: u32 = u32::MAX;
 
@@ -174,6 +177,8 @@ struct TermData {
     board: u32,
     /// `Some(p)` when player `p` folded, `None` at a showdown.
     folder: Option<u8>,
+    /// Matrix id for a cached betless runout, or `NONE`.
+    runout: u32,
     /// Net chips to player `p` when `p` is awarded the post-rake pot.
     win: [f64; 2],
     /// Net chips to player `p` when `p` is awarded nothing.
@@ -257,6 +262,7 @@ pub struct NlheGame {
     node_aux: Vec<u32>,
     chance: Vec<ChanceData>,
     terms: Vec<TermData>,
+    runouts: Vec<RunoutPayoff>,
     /// Parent board id -> 52 per-card maps. One entry per board that is dealt from.
     maps: HashMap<u32, Vec<CardMap>>,
     root_weights: [Vec<f32>; 2],
@@ -495,6 +501,7 @@ impl NlheGame {
             node_aux,
             chance,
             terms,
+            runouts: Vec::new(),
             maps,
             root_weights,
             normalizer,
@@ -580,6 +587,7 @@ impl NlheGame {
         };
         TermData {
             board,
+            runout: NONE,
             folder: match t {
                 TreeTerminal::Fold { folder, .. } => Some(*folder),
                 TreeTerminal::Showdown { .. } => None,
@@ -768,6 +776,15 @@ impl Game for NlheGame {
         let t = &self.terms[self.node_aux[node as usize] as usize];
         let b = &self.boards[t.board as usize];
         let (h, o) = (hero as usize, 1 - hero as usize);
+        if t.runout != NONE {
+            if t.chop[h] == 0.0 {
+                out.fill(0.0);
+            } else {
+                terminal::fold_ev(&b.hands[h], &b.hands[o], opp_reach, t.chop[h], out);
+            }
+            self.runouts[t.runout as usize].add_value(h, opp_reach, out, (t.win[h] - t.lose[h]) * 0.5);
+            return;
+        }
         match t.folder {
             Some(f) => {
                 // The folder is awarded nothing; the other player takes the pot.

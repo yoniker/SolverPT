@@ -1,0 +1,27 @@
+board = "Qs Jh 2h"
+oop_range = "TT+,AJs+,KQs,AQo+"
+ip_range = "99+,AJs+,AQo+,KJs"
+starting_pot = 18
+effective_stack = 91
+
+[betting]
+bets = [66]
+raises = []
+all_in = true
+
+[solve]
+max_iterations = 500
+audit_every = 8
+time_limit_ms = 8000
+
+[[locks]]
+frequencies = { check = 0.75, "bet:11.88" = 0.25 }
+
+[[locks]]
+line = "check,check,9c"
+frequencies = { allin = 1.0 }
+combos = { AhKh = { check = 1.0 }, AcKc = { check = 0.25, allin = 0.75 } }
+
+[rake]
+percent = 5.0
+cap = 1.0

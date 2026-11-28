@@ -12,7 +12,7 @@ Given a board, both players’ ranges, the pot, effective stacks, and betting si
 - Support one or two bet or raise sizes plus all-in per decision. Include automatic size selection in the solve budget when requested.
 - Use at most **1 GB of storage** and fit in the Pixel 9a’s available RAM. Record actual time, exploitability, and peak memory on each target device.
 
-Algorithm research, implementation, and benchmarks should directly advance this solver. Multiway play, deeper stacks, browser deployment, and explanations of strategy choices are later work.
+Algorithm research, implementation, and benchmarks should directly advance this solver. Quantitative explanations and comparisons for learners are secondary goals. They must preserve audited strategy accuracy and the solve and lock-edit budgets.
 
 ## Run the solver
 
@@ -84,6 +84,7 @@ The river, turn, and flop examples reached 0.1% pot on the cloud CPU. JESolver F
 
 ## Research
 
+- [Solver design for speed, nodelocks, explanations, and teaching](research/solver-design.md)
 - [Algorithms and solver implementations](research/landscape.md)
 - [Work budget and research directions](research/feasibility.md)
 - [Review of the supplied papers and binaries](research/holdem-evidence.md)

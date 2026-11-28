@@ -151,6 +151,10 @@ impl SortedRanks {
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
     }
+
+    pub(crate) fn ranked_slots(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.order.iter().zip(&self.ranks).map(|(&slot, &rank)| (slot as usize, rank))
+    }
 }
 
 /// Per-hero-combo showdown EV, ranks precomputed.

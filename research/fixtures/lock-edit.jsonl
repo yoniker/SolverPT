@@ -1,0 +1,2 @@
+{"command":"replace_locks","locks":[{"line":"","frequencies":{"check":0.75,"bet:11.88":0.25}},{"line":"check,check,9c","frequencies":{"allin":1.0},"combos":{"AhKh":{"check":1.0},"AcKc":{"check":0.25,"allin":0.75}}}]}
+{"command":"quit"}
