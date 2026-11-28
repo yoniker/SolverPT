@@ -1,0 +1,12 @@
+board = "Qs Jh 2h 9c"
+oop_range = "88+,AJs+,KQs,AQo+"
+ip_range = "99+,AJs+,AQo+,KJs"
+starting_pot = 18
+effective_stack = 91
+
+[betting]
+bets = [50]
+all_in = true
+
+[solve]
+max_iterations = 1000
