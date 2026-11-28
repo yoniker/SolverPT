@@ -66,6 +66,39 @@ Four runs used 64 queries per workload and included equilibrium profiles and del
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 proto/signal_switch_oracle.py audit-bench --queries 64
 ```
 
-## Next experiment
+## Solve on demand and certify nearby priors
 
-Test whether a single certified solution can produce a reusable prior interval. Hold its pure labels fixed, vary the tied labels' realization masses affinely, and intersect the resulting feasibility inequalities. This offers a way to solve the requested prior first and cache only the intervals users visit.
+For a certified solution at tick $p_*$, keep the second player's policy and all first-player pure and locked behaviors fixed. A free type with a fractional choice is tied against that second-player policy. Its label-1 realization mass can move as $x_i(p)=x_i(p_*)+d_i(p-p_*)$. At zero setup reach its behavior can be arbitrary among its tied labels.
+
+The derivative of the second player's payoff gradient is a fixed contribution from the frozen rows plus a linear combination of the $d_i$. Solve for $d_i$ by keeping each free interior gradient zero. The implementation also tries to preserve zero gradients on tight boundaries. It can fall back to the interior equations or the single verified anchor if this choice of moving rows cannot extend. This uses the same principle as active-set analysis in parametric LP. [Gal and Nedoma, 1972](https://doi.org/10.1287/mnsc.18.7.406)
+
+Intersect the inequalities $0\le x_i(p)\le w_z(p)$ with the required gradient signs. Every inequality is affine in $p$. Round each lower bound up and upper bound down to a grid tick, preserving equality. Any tick in the resulting interval has a feasible first-player policy. All its free rows maximize against the fixed second-player policy and the gradient conditions certify the second player's best response. The interval is exact for the chosen affine masses. Other tied-row choices can give a wider interval. [estimate+math]
+
+`OnlineSolver` uses a table of 4,097 references to these certificates for one mode. A miss calls the exact reference once and fills the ticks it can certify. A hit reads the certificate and reconstructs the moving rows. The command-line tool runs the integer audit on every displayed strategy. Changing a lock creates a new mode and a new cache.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 proto/signal_switch_online.py check
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 proto/signal_switch_online.py query --signals 4 --types 4 --lock-first 2 1/3 --lock-second 1 1/4 --prior 2021 --prior 2022
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 taskset -c 1 python3 proto/signal_switch_online.py bench --trials 3 --queries 48
+```
+
+The query example fixes first-player row 2 and second-player signal 1. Indices start at zero. It solves both requested priors with one optimizer call and certifies ticks 1,242–2,377 for that configuration. The standalone check audited 4,233 profiles with the fractional reference. [measured@AMD EPYC 9V74, 1 vCPU]
+
+### On-demand measurements
+
+The direct and on-demand methods both use the integer audit. Timing starts inside an already loaded Python process and includes LP setup, the requested solve, and certification. Each row shows the median of three seeded traces of 48 queries for one mode with 16 types per setup. Near traces stay within 64 ticks of the center. Sweep traces span all priors in order. Random traces sample the whole grid. The baseline re-solves each requested prior. All 2,160 compared profiles had zero exact gains and agreed with the direct value. Raw data are in [many-signal-online.csv](many-signal-online.csv). [measured@AMD EPYC 9V74, 1 vCPU]
+
+| Signals | Payoff family | Edits | Direct total, ms | On-demand total, ms | On-demand solves out of 48 |
+|---:|---|---|---:|---:|---:|
+| 2 | Clustered | Near | 117.09 | 7.29 | 1 |
+| 8 | Clustered | Near | 220.05 | 20.90 | 2 |
+| 16 | Clustered | Near | 568.77 | 45.92 | 2 |
+| 16 | Clustered | Sweep | 496.10 | 350.89 | 25 |
+| 16 | Clustered | Random | 521.19 | 264.50 | 18 |
+| 16 | Coincident with locks | Near | 453.23 | 27.57 | 1 |
+
+For clustered 16-signal near traces, the first verified result took 16.01 ms with the cache and 12.00 ms with a direct solve. A cache hit took a median 295 µs including the exact audit. The largest observed time to the first on-demand result was 18.70 ms across all traces. This trades first-query work for reuse on later edits. Robust numerical reconstruction and multi-stage play remain open beyond the tested single-mode game. [measured@AMD EPYC 9V74, 1 vCPU]
+
+## Pick up here
+
+Use the direct oracle for isolated queries and the on-demand solver for repeated edits of the locked root mixture. Start the next generalization with a small two-stage fictional game where an earlier public choice affects the distribution of private types at the next decision. Establish an independent full-game best-response check before testing any reuse across stages. The current proof uses a single simultaneous decision by each player after their private observations.
