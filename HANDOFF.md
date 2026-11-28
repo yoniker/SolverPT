@@ -2,6 +2,8 @@
 
 ## Current result
 
+- [Signal Relay](research/sequence-form-relay.md) gives both players early public choices. Its sequence-form reference verified 144 exact equilibria. A counterexample has zero exploitability when early choices are fixed and a two-point gain for each player when they can change those choices.
+
 Signal Routes is an offline game played for fictional points. The first player chooses a public route using private information, then both choose labels. Start with [two-stage-routes.md](research/two-stage-routes.md) for the game, exact proof, commands, and raw data.
 
 - Run `python3 -B proto/signal_routes.py check` for the joint solver and independent exact best responses. The counterexample passes both conditional checks when routes are forced. In the full game the first player gains two points by changing routes.
@@ -11,6 +13,6 @@ Signal Routes is an offline game played for fictional points. The first player c
 
 ## Pick up here
 
-- Test a fictional two-stage game where both players can change early public actions. Build full-game deviations that consider each alternative continuation. Use the current counterexample to guard against treating the shown route distribution as fixed.
+- Test certified reuse while changing a root lock for either player in Signal Relay. Keep the independent full-game audit as a control.
 - Accuracy is mean exact best-response gain under the declared locks. Current measurements cover a single offline mode with one early public action. Worst-case reconstruction, repeated lock-edit timing, and target hardware remain open.
 - Push each validated milestone to `main` in `yoniker/SolverPT`.
