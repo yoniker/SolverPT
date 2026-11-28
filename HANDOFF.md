@@ -2,6 +2,8 @@
 
 ## Current result
 
+- [Signal Routes](research/two-stage-routes.md) adds an early public choice made using private information. The joint LP and full-game audit passed 169 exact equilibria. Its counterexample has zero gain when the routes are forced and a two-point first-player deviation when they are free.
+
 Signal Switch is an offline game played for fictional points. Both players have private information and choose between two labels simultaneously. The first player knows a setup and a type. The second player knows a signal. A root lock fixes the setup probability, and downstream decisions can also have fixed mixtures.
 
 - Start with [many-private-signals.md](research/many-private-signals.md). It links the proofs, runnable commands, and raw CSVs for the direct oracle, prepared schedules, exact audit, and on-demand solver. Run `python3 proto/signal_switch_online.py check` in a Python environment with NumPy and SciPy. Use `query` to see exact probabilities and set locks.
@@ -11,6 +13,6 @@ Signal Switch is an offline game played for fictional points. Both players have 
 
 ## Pick up here
 
-- Test a small two-stage fictional game where an early public action changes the later private-type distribution. Establish exact full-game deviations as a control before trying an interval cache across stages.
+- Speed up the Signal Routes audit with common integer denominators, preserving the fractional traversal as the reference.
 - Accuracy is mean exact best-response gain with the declared locks. Current measurements cover single-stage, single-mode games on one cloud CPU. Locks define a new mode and require a new cache. Worst-case reconstruction and target hardware timings remain open.
 - Push each validated milestone to `main` in `yoniker/SolverPT`.
